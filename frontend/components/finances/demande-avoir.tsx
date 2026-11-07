@@ -100,7 +100,7 @@ export function DemandeAvoir({
                 ))}
               </select>
             </Field>
-            <Field label="Précisez (transmis au CEO)">
+            <Field label="Précisez le motif (5 caractères minimum, transmis au CEO)">
               <textarea
                 className="field-input"
                 rows={3}

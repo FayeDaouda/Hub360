@@ -699,6 +699,10 @@ export default function FinancesPage(props: Props) {
               droits.devisValidation && contresigneAffaire(session, contresignature, devisPanneau.montantTtc),
           }}
           onMaj={recharger}
+          onFactureCreee={(id) => {
+            setDevisOuvert(null);
+            setFactureOuverte(id);
+          }}
           onClose={() => setDevisOuvert(null)}
           onTelecharger={() => setDocumentAImprimer(documentDepuisDevis(devisPanneau))}
         />
@@ -723,6 +727,7 @@ export default function FinancesPage(props: Props) {
               valideAffaire(session, seuilCeo, facturePanneau.affaireTtc),
           }}
           onMaj={(maj) => setFactures((l) => (l ?? []).map((x) => (x.id === maj.id ? maj : x)))}
+          onAvoir={recharger}
           onSupprimee={() => {
             setFactureOuverte(null);
             setFactures((l) => (l ?? []).filter((x) => x.id !== facturePanneau.id));

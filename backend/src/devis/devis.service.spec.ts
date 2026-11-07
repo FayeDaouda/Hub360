@@ -273,7 +273,7 @@ describe('DevisService.convertir', () => {
     expect(creerDepuisDevis).toHaveBeenCalledWith('S1', {
       projetId: null,
       type: 'honoraires',
-      libelle: expect.stringContaining('converti — 1 ligne'),
+      libelle: expect.stringContaining('Prestations selon devis'),
       montantHt: 100_000,
       tauxTva: 18,
       devisOrigineId: 'D1',

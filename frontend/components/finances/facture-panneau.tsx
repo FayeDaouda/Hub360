@@ -11,6 +11,7 @@ import {
   supprimerFactureCentrale,
 } from '@/lib/facturation';
 import { DemandeAvoir } from '@/components/finances/demande-avoir';
+import { aValiderCfo } from '@/lib/finances';
 import { daysSince, formatAmount, formatDate, todayIso } from '@hub/domain';
 import { MODES_PAIEMENT, type FactureCentrale, type ModePaiement } from '@/lib/types';
 import { FactureDocument, type FactureDocumentProps } from '@/components/finances/facture-document';
@@ -28,6 +29,9 @@ type Props = {
   // encaissement : étape « Encaissements » (à part de l'émission, 31/10/2026).
   droits: { ecriture: boolean; validation: boolean; emission?: boolean; encaissement?: boolean };
   onMaj: (f: FactureCentrale) => void;
+  // Avoir émis ou demandé : une nouvelle facture (l'avoir) existe, la liste
+  // et les indicateurs se rechargent.
+  onAvoir: () => void;
   onSupprimee: () => void;
   onTelecharger: () => void;
   onClose: () => void;
@@ -44,6 +48,7 @@ export function FacturePanneau({
   societeNom,
   droits,
   onMaj,
+  onAvoir,
   onSupprimee,
   onTelecharger,
   onClose,
@@ -68,7 +73,7 @@ export function FacturePanneau({
   }
 
   const brouillon = f.statut === 'brouillon';
-  const directeAValider = brouillon && !!f.dossierCrm;
+  const directeAValider = aValiderCfo(f);
   const pct = f.montantTtc > 0 ? Math.min(100, Math.round((f.montantPaye / f.montantTtc) * 100)) : 0;
   const encaissable = f.statut === 'emise' && !f.estAvoir && f.resteAPayer > 0;
   const montantSaisi = paiement ? Number(paiement.montant.replace(/\s/g, '')) : 0;
@@ -124,10 +129,14 @@ export function FacturePanneau({
           <div className="po-barre" aria-hidden>
             <span style={{ width: `${pct}%` }} />
           </div>
-          <div className="fiche-crm-titre-ligne">
-            <span>Reste dû</span>
-            <strong className="nfd-ttc">{formatAmount(f.resteAPayer)}</strong>
-          </div>
+          {f.statut === 'annulee' ? (
+            <p className="fiche-crm-aide">Annulée par un avoir : plus rien à encaisser sur cette facture.</p>
+          ) : (
+            <div className="fiche-crm-titre-ligne">
+              <span>Reste dû</span>
+              <strong className="nfd-ttc">{formatAmount(f.resteAPayer)}</strong>
+            </div>
+          )}
           {f.paiements.length === 0 ? (
             <p className="fiche-crm-aide">Aucun encaissement enregistré.</p>
           ) : (
@@ -279,7 +288,11 @@ export function FacturePanneau({
         {f.avoirEnAttente && (
           <Pill tone="attention">
             Avoir en attente du CEO
-            {f.avoirEnAttenteDepuis ? ` depuis ${Math.max(0, daysSince(f.avoirEnAttenteDepuis))} j` : ''}
+            {f.avoirEnAttenteDepuis
+              ? daysSince(f.avoirEnAttenteDepuis) > 0
+                ? ` depuis ${daysSince(f.avoirEnAttenteDepuis)} j`
+                : ' depuis aujourd’hui'
+              : ''}
           </Pill>
         )}
         {f.projet && (
@@ -296,7 +309,10 @@ export function FacturePanneau({
         <DemandeAvoir
           slug={slug}
           facture={{ id: f.id, reference: f.reference, montantTtc: f.montantTtc }}
-          onFait={onMaj}
+          onFait={(maj) => {
+            onMaj(maj);
+            onAvoir();
+          }}
           onClose={() => setAvoir(false)}
         />
       )}

@@ -439,7 +439,8 @@ export class DevisService {
     const factureId = await this.facturation.creerDepuisDevis(societeId, {
       projetId: devis.projetId,
       type,
-      libelle: `${refDevis(devis)} converti — ${plural(devis.lignes.length, 'ligne')}`,
+      // Lu par le client sur la facture : une désignation, pas un libellé interne.
+      libelle: `Prestations selon devis ${refDevis(devis)}`,
       montantHt,
       tauxTva: tauxTvaEffectif,
       devisOrigineId: devis.id,
