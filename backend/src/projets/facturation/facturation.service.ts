@@ -35,7 +35,7 @@ import { NotificationsService } from '../../notifications/notifications.service'
 import { SeuilCeoService } from '../../finances/seuil-ceo.service';
 import { exigerMoisOuvert } from './cloture';
 import { formeDe } from '../../crm/fiche-programme';
-import { prochainNumeroLegal, verrouillerNumerotation } from './numerotation-base';
+import { memoriserNumeroLegal, prochainNumeroLegal, verrouillerNumerotation } from './numerotation-base';
 import { formatAmount, formatMonthYear, ROLE_CFO, todayIso } from '@hub/domain';
 
 // Facturation client — module admin-only (le contrôleur ne marque aucun
@@ -1167,6 +1167,7 @@ export class FacturationService {
             ? await tx.facture.aggregate({ where: { societeId, codeDossier }, _max: { rangDossier: true } })
             : null;
           const legal = await prochainNumeroLegal(tx, societeId, annee);
+          await memoriserNumeroLegal(tx, societeId, legal);
           await action(tx, {
             numero: (max._max.numero ?? 0) + 1,
             codeDossier,

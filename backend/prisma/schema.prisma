@@ -73,6 +73,7 @@ model Societe {
   contrats              Contrat[]
   annexesContratGabarit AnnexeContratGabarit[]
   verrousNumerotation   VerrouNumerotation[]
+  sequencesFactures     SequenceFacture[]
 
   dossiersPersonnel DossierPersonnel[]
   gabaritVersions   GabaritVersion[]
@@ -1739,6 +1740,24 @@ model VerrouNumerotation {
   @@map("verrous_numerotation")
 }
 
+// Dernier numéro légal attribué, par société, préfixe et année (audit du
+// 07/11/2026) : la suppression définitive d'un dossier (Administrateur HUB /
+// CIO) peut effacer la dernière facture émise — son numéro n'est jamais
+// réattribué. Prochain numéro = max(plus grand émis, cette marque) + 1. Écrit
+// dans la transaction d'émission, sous le verrou (ADR 0003).
+model SequenceFacture {
+  id               String @id @default(uuid())
+  societeId        String @map("societe_id")
+  refPrefixe       String @map("ref_prefixe")
+  refAnnee         Int    @map("ref_annee")
+  derniereSequence Int    @map("derniere_sequence")
+
+  societe Societe @relation(fields: [societeId], references: [id], onDelete: Cascade)
+
+  @@unique([societeId, refPrefixe, refAnnee])
+  @@map("sequences_factures")
+}
+
 model NumerotationFactures {
   id           String   @id @default(uuid())
   societeId    String   @map("societe_id")
@@ -2795,6 +2814,9 @@ model InterventionHub {
   cible        String // code du dossier ou du projet
   detail       String              @default("")
   motif        String
+  // Copie complète de ce qu'une suppression définitive a effacé (factures,
+  // paiements, avoirs, offres, contrats), décision du 07/11/2026.
+  archive      Json?
   parId        String?             @map("par_id") // audit, pas de FK
   createdAt    DateTime            @default(now()) @map("created_at")
   // Ordre réel de l'événement dans le journal d'audit, posé par la base

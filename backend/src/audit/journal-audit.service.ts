@@ -267,7 +267,20 @@ export class JournalAuditService {
       }),
     ]);
     // Interventions de l'Administrateur HUB (déblocages motivés, 29/10/2026).
-    const interventions = await this.prisma.interventionHub.findMany({ where: { societeId: S, createdAt: dans } });
+    const interventions = await this.prisma.interventionHub.findMany({
+      where: { societeId: S, createdAt: dans },
+      // Jamais l'archive d'une suppression (copie complète, lourde).
+      select: {
+        id: true,
+        type: true,
+        cible: true,
+        detail: true,
+        motif: true,
+        parId: true,
+        createdAt: true,
+        ordreJournal: true,
+      },
+    });
     const [demandesAvoir, clotures] = await Promise.all([
       this.prisma.demandeAvoir.findMany({
         where: { societeId: S, OR: [{ demandeLe: dans }, { decideLe: dans }] },
