@@ -4,6 +4,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReglagesService } from '../reglages/reglages.service';
 import { ContratsService } from './contrats.service';
+import { hacherJeton } from '../auth/jetons';
 
 // Contrat (étape G) — ContratsService contre un Prisma simulé. Depuis le
 // 29/10/2026, le contrat se prépare sur un dossier déjà en Onboard.
@@ -142,7 +143,8 @@ describe('ContratsService — envoi et signature', () => {
     prisma.contrat.findFirst.mockResolvedValue(contrat({ statut: 'envoye' }));
     await svc.signerPublic('jeton', { mode: 'bouton', nom: 'Awa Sow' }, '10.0.0.1').catch(() => undefined);
     expect(prisma.contrat.updateMany).toHaveBeenCalledWith({
-      where: { id: 'C1', statut: 'envoye' },
+      // Liée au jeton présenté : un contrat renvoyé entre-temps (autre lien) n'est pas signé.
+      where: { id: 'C1', statut: 'envoye', tokenPublicHash: hacherJeton('jeton') },
       data: expect.objectContaining({ statut: 'signe', modeSignature: 'bouton', signeParNom: 'Awa Sow' }),
     });
     expect(notifications.notifierDossierCrm).toHaveBeenCalledWith({
@@ -153,11 +155,74 @@ describe('ContratsService — envoi et signature', () => {
     });
   });
 
+  it('signature par un ancien lien (contrat retiré puis renvoyé entre-temps) → 409, aucune notification', async () => {
+    const { svc, prisma, notifications } = monter();
+    prisma.contrat.findFirst.mockResolvedValue(contrat({ statut: 'envoye' }));
+    prisma.contrat.updateMany.mockResolvedValue({ count: 0 }); // le hash du jeton ne correspond plus
+    await expect(svc.signerPublic('ancien-jeton', { mode: 'bouton', nom: 'Awa Sow' }, null)).rejects.toThrow(
+      ConflictException,
+    );
+    expect(prisma.contrat.updateMany.mock.calls[0][0].where).toEqual({
+      id: 'C1',
+      statut: 'envoye',
+      tokenPublicHash: hacherJeton('ancien-jeton'),
+    });
+    expect(notifications.notifierDossierCrm).not.toHaveBeenCalled();
+  });
+
   it('signature d’un contrat non envoyé → 409, rien signé', async () => {
     const { svc, prisma, notifications } = monter();
     prisma.contrat.findFirst.mockResolvedValue(contrat({ statut: 'brouillon' }));
     await expect(svc.signerPublic('jeton', { mode: 'bouton', nom: 'Awa' }, null)).rejects.toThrow(ConflictException);
     expect(prisma.contrat.updateMany).not.toHaveBeenCalled();
+    expect(notifications.notifierDossierCrm).not.toHaveBeenCalled();
+  });
+
+  // Écritures conditionnées sur le statut lu (audit du 07/11/2026) : une
+  // signature arrivée entre-temps gagne.
+  const SCAN = { nom: 'contrat-signe.pdf', url: '/fichiers/contrat-signe.pdf' };
+
+  it('retrait de l’envoi : conditionné sur « envoyé », le contrat redevient brouillon', async () => {
+    const { svc, prisma } = monter();
+    prisma.contrat.findFirst.mockResolvedValue(contrat({ statut: 'envoye' }));
+    jest.spyOn(svc, 'get').mockResolvedValue({} as never);
+    await svc.retirerEnvoi('S1', 'D1');
+    expect(prisma.contrat.updateMany).toHaveBeenCalledWith({
+      where: { id: 'C1', statut: 'envoye' },
+      data: { statut: 'brouillon', tokenPublicHash: null, dateEnvoi: null },
+    });
+  });
+
+  it('retrait de l’envoi d’un contrat signé entre-temps → 409', async () => {
+    const { svc, prisma } = monter();
+    prisma.contrat.findFirst.mockResolvedValue(contrat({ statut: 'envoye' }));
+    prisma.contrat.updateMany.mockResolvedValue({ count: 0 });
+    jest.spyOn(svc, 'get').mockResolvedValue({} as never);
+    await expect(svc.retirerEnvoi('S1', 'D1')).rejects.toThrow('Ce contrat vient d’être signé — il ne se retire plus.');
+  });
+
+  it('signature papier : conditionnée sur le statut lu, propriétaire prévenu', async () => {
+    const { svc, prisma, notifications } = monter();
+    prisma.contrat.findFirst.mockResolvedValue(contrat({ statut: 'envoye' }));
+    jest.spyOn(svc, 'get').mockResolvedValue({} as never);
+    await svc.signerPapier('S1', 'D1', 'U1', SCAN);
+    expect(prisma.contrat.updateMany).toHaveBeenCalledWith({
+      where: { id: 'C1', statut: 'envoye' },
+      data: expect.objectContaining({ statut: 'signe', modeSignature: 'papier', scanNom: 'contrat-signe.pdf' }),
+    });
+    expect(notifications.notifierDossierCrm).toHaveBeenCalledWith(
+      expect.objectContaining({ evenement: 'contrat_signe', parId: 'U1' }),
+    );
+  });
+
+  it('signature papier d’un contrat qui vient de changer (signé en ligne entre-temps) → 409, aucune notification', async () => {
+    const { svc, prisma, notifications } = monter();
+    prisma.contrat.findFirst.mockResolvedValue(contrat({ statut: 'envoye' }));
+    prisma.contrat.updateMany.mockResolvedValue({ count: 0 });
+    jest.spyOn(svc, 'get').mockResolvedValue({} as never);
+    await expect(svc.signerPapier('S1', 'D1', 'U1', SCAN)).rejects.toThrow(
+      'Ce contrat vient de changer — rechargez la page.',
+    );
     expect(notifications.notifierDossierCrm).not.toHaveBeenCalled();
   });
 });

@@ -61,6 +61,28 @@ describe('SeuilCeoService.montantsAffaire', () => {
     expect(m.get('F2')).toBe(11_800_000);
     expect(m.get('F3')).toBe(11_800_000);
   });
+
+  // Plus grand de l'offre et de la facture (audit du 07/11/2026) : un
+  // brouillon converti gonflé au-delà de son offre ne passe pas sous le seuil.
+  it('brouillon converti dont le montant propre dépasse l’offre : le montant propre compte', async () => {
+    const s = svc({ devis: [{ id: 'DV1', dossierCrmId: null, statut: 'transforme', lignes: [ligne(10_000_000)] }] });
+    const m = await s.montantsAffaire([facture('F1', { devisOrigineId: 'DV1', montantHt: d(60_000_000) })] as never);
+    expect(m.get('F1')).toBe(70_800_000); // 60 000 000 HT à 18 %, pas les 11 800 000 de l'offre
+  });
+
+  it('brouillon converti resté sous son offre : le TTC de l’offre compte', async () => {
+    const s = svc({ devis: [{ id: 'DV1', dossierCrmId: null, statut: 'transforme', lignes: [ligne(50_000_000)] }] });
+    const m = await s.montantsAffaire([facture('F1', { devisOrigineId: 'DV1', montantHt: d(1_000_000) })] as never);
+    expect(m.get('F1')).toBe(59_000_000);
+  });
+
+  it('CEO : un brouillon converti gonflé au-delà du seuil reste à sa contresignature', async () => {
+    const gonfle = svc({
+      facture: facture('F', { devisOrigineId: 'DV1', montantHt: d(60_000_000) }),
+      devis: [{ id: 'DV1', dossierCrmId: null, statut: 'transforme', lignes: [ligne(1_000_000)] }],
+    });
+    await expect(gonfle.verifierFacture(CFO, 'S', 'F', true)).rejects.toThrow('revient au CEO');
+  });
 });
 
 const CEO = { userId: 'CEO1', role: ROLE_CEO, permissions: { 'finances.contresignature': 'V' } };

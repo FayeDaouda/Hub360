@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import { OnboardingService } from '../crm/onboarding.service';
 import { EmailService } from '../email/email.service';
 import { FacturationService } from '../projets/facturation/facturation.service';
@@ -114,7 +115,11 @@ describe('DevisService — offre de dossier CRM', () => {
       derniereRelanceLe: null,
     };
     const tx = {
-      devis: { update: jest.fn().mockResolvedValue({ societeId: 'S1' }) },
+      // Réponse conditionnée sur « envoyé » : la première réponse gagne.
+      devis: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findUniqueOrThrow: jest.fn().mockResolvedValue({ societeId: 'S1' }),
+      },
       dossierCrm: {
         findUniqueOrThrow: jest.fn().mockResolvedValue({ statut: 'offre_envoyee' }),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -171,7 +176,10 @@ describe('DevisService — offre de dossier CRM', () => {
   it('acceptation du client → Onboard dans la même transaction, projet et factures notifiés', async () => {
     const { service, tx, notifications, onboarding } = monterOffre('envoye', '2999-12-31');
     await service.repondrePublic('jeton', 'accepte');
-    expect(tx.devis.update).toHaveBeenCalled();
+    expect(tx.devis.updateMany).toHaveBeenCalledWith({
+      where: { id: 'D1', statut: 'envoye' },
+      data: { statut: 'accepte', dateReponse: expect.any(Date) },
+    });
     expect(onboarding.onboard).toHaveBeenCalledWith(tx, 'S1', 'DOS1', null, 'offre acceptée par le client');
     // Le projet s'ouvre aussitôt après (gabarit, J1) : visible dans Projets.
     expect(onboarding.openIfDue).toHaveBeenCalledWith('S1', 'P1');
@@ -190,8 +198,92 @@ describe('DevisService — offre de dossier CRM', () => {
     const { service, tx, onboarding } = monterOffre('envoye', '2999-12-31');
     tx.dossierCrm.findUniqueOrThrow.mockResolvedValue({ statut: 'perdu' });
     await service.repondrePublic('jeton', 'accepte');
-    expect(tx.devis.update).toHaveBeenCalled();
+    expect(tx.devis.updateMany).toHaveBeenCalled();
     expect(onboarding.onboard).not.toHaveBeenCalled();
+  });
+
+  it('réponse concurrente (le client et l’équipe en même temps) : la seconde → 409, ni Onboard ni notification', async () => {
+    const { service, tx, notifications, onboarding } = monterOffre('envoye', '2999-12-31');
+    tx.devis.updateMany.mockResolvedValue({ count: 0 });
+    await expect(service.repondrePublic('jeton', 'accepte')).rejects.toThrow('Ce devis a déjà reçu une réponse.');
+    expect(onboarding.onboard).not.toHaveBeenCalled();
+    expect(tx.dossierCrm.updateMany).not.toHaveBeenCalled();
+    expect(notifications.notifierDossierCrm).not.toHaveBeenCalled();
+  });
+
+  it('saisie manuelle concurrente d’une réponse déjà donnée par le lien → 409', async () => {
+    const { service, tx, onboarding } = monterOffre('envoye', '2999-12-31');
+    tx.devis.updateMany.mockResolvedValue({ count: 0 });
+    await expect(service.marquerReponse('S1', 'D1', 'refuse', 'U1')).rejects.toThrow(
+      'Ce devis a déjà reçu une réponse.',
+    );
+    expect(onboarding.onboard).not.toHaveBeenCalled();
+    expect(tx.dossierCrmTransition.create).not.toHaveBeenCalled();
+  });
+});
+
+// Conversion en facture (décision du 07/11/2026) : devis accepté seulement,
+// jamais une offre de dossier CRM (l'Onboard la facture déjà), facture
+// brouillon créée par FacturationService.creerDepuisDevis.
+describe('DevisService.convertir', () => {
+  function monterConversion(o: { statut?: string; dossierCrmId?: string | null; creer?: jest.Mock } = {}) {
+    const row = {
+      ...devisRow('client@exemple.sn'),
+      numero: 3,
+      dateEnvoi: new Date('2026-10-01'),
+      statut: o.statut ?? 'accepte',
+      dossierCrmId: o.dossierCrmId ?? null,
+    };
+    const prisma = { devis: { findFirst: jest.fn().mockResolvedValue(row) } } as unknown as PrismaService;
+    const creerDepuisDevis = o.creer ?? jest.fn().mockResolvedValue('F9');
+    const service = new DevisService(
+      prisma,
+      { creerDepuisDevis } as unknown as FacturationService,
+      {} as EmailService,
+      {} as NotificationsService,
+      { regle: jest.fn().mockResolvedValue(7) } as unknown as ReglagesService,
+      {} as OnboardingService,
+    );
+    // Détail du devis rendu : hors sujet ici.
+    jest.spyOn(service, 'get').mockResolvedValue({ id: 'D1' } as never);
+    return { service, creerDepuisDevis };
+  }
+
+  it('refuse un devis qui n’est pas accepté → 409, aucune facture créée', async () => {
+    for (const statut of ['brouillon', 'envoye', 'refuse', 'transforme']) {
+      const { service, creerDepuisDevis } = monterConversion({ statut });
+      await expect(service.convertir('S1', 'D1')).rejects.toThrow(
+        'Seul un devis accepté peut être converti en facture.',
+      );
+      expect(creerDepuisDevis).not.toHaveBeenCalled();
+    }
+  });
+
+  it('refuse l’offre d’un dossier CRM, déjà facturée par son projet → 409', async () => {
+    const { service, creerDepuisDevis } = monterConversion({ dossierCrmId: 'DOS1' });
+    await expect(service.convertir('S1', 'D1')).rejects.toThrow(/dossier CRM est facturée par son projet/);
+    expect(creerDepuisDevis).not.toHaveBeenCalled();
+  });
+
+  it('devis libre accepté : facture créée au total des lignes, sans auteur d’émission', async () => {
+    const { service, creerDepuisDevis } = monterConversion();
+    const res = await service.convertir('S1', 'D1');
+    expect(res.factureId).toBe('F9');
+    // Deux arguments seulement : la facture naît brouillon, personne ne l'émet ici.
+    expect(creerDepuisDevis).toHaveBeenCalledWith('S1', {
+      projetId: null,
+      type: 'honoraires',
+      libelle: expect.stringContaining('converti — 1 ligne'),
+      montantHt: 100_000,
+      tauxTva: 18,
+      devisOrigineId: 'D1',
+    });
+  });
+
+  it('double conversion : le refus de la facturation (devis déjà transformé) remonte → 409', async () => {
+    const creer = jest.fn().mockRejectedValue(new ConflictException('Ce devis a déjà été converti en facture.'));
+    const { service } = monterConversion({ creer });
+    await expect(service.convertir('S1', 'D1')).rejects.toThrow('Ce devis a déjà été converti en facture.');
   });
 });
 
