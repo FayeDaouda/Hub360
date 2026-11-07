@@ -266,19 +266,46 @@ export class FacturationService {
       throw new ConflictException('Seule une facture émise reçoit des paiements.');
     }
     await exigerMoisOuvert(this.prisma, societeId, dto.date, 'un paiement daté de ce mois');
-
-    await this.prisma.paiement.create({
-      data: {
-        factureId: facture.id,
-        date: dto.date,
-        montant: dto.montant,
-        mode: dto.mode ?? null,
-        reference: dto.reference?.trim() ?? '',
-        creeParId: acteurId,
-      },
-    });
-    await this.signalerSiPayee(facture.id, Number(dto.montant), acteurId);
+    await this.enregistrerPaiement(facture.id, dto, acteurId);
     return this.formater(projetId);
+  }
+
+  // Paiement plafonné au reste à payer (décision du 07/11/2026 : un
+  // trop-perçu est refusé). La facture est verrouillée en tête de transaction
+  // (mise à jour neutre conditionnée sur « émise ») : deux saisies simultanées
+  // passent l'une après l'autre, la seconde voit la première.
+  private async enregistrerPaiement(factureId: string, dto: AjouterPaiementDto, acteurId: string) {
+    await this.prisma.$transaction(async (tx) => {
+      const verrou = await tx.facture.updateMany({
+        where: { id: factureId, statut: 'emise' },
+        data: { statut: 'emise' },
+      });
+      if (verrou.count === 0) throw new ConflictException('Seule une facture émise reçoit des paiements.');
+      const f = await tx.facture.findUniqueOrThrow({
+        where: { id: factureId },
+        select: { montantHt: true, tauxTva: true, paiements: { select: { montant: true } } },
+      });
+      const { montantTtc } = ventilationTva(f.montantHt.toNumber(), f.tauxTva.toNumber());
+      const reste = montantTtc - f.paiements.reduce((t, p) => t + p.montant.toNumber(), 0);
+      if (dto.montant > reste) {
+        throw new ConflictException(
+          reste > 0
+            ? `Le paiement dépasse le reste à payer (${formatAmount(reste)}).`
+            : 'Cette facture est déjà entièrement payée.',
+        );
+      }
+      await tx.paiement.create({
+        data: {
+          factureId,
+          date: dto.date,
+          montant: dto.montant,
+          mode: dto.mode ?? null,
+          reference: dto.reference?.trim() ?? '',
+          creeParId: acteurId,
+        },
+      });
+    });
+    await this.signalerSiPayee(factureId, Number(dto.montant), acteurId);
   }
 
   async supprimerPaiement(
@@ -663,17 +690,7 @@ export class FacturationService {
     if (f.estAvoir) throw new ConflictException('Un avoir ne reçoit pas de paiement.');
     if (f.statut !== 'emise') throw new ConflictException('Seule une facture émise reçoit des paiements.');
     await exigerMoisOuvert(this.prisma, societeId, dto.date, 'un paiement daté de ce mois');
-    await this.prisma.paiement.create({
-      data: {
-        factureId: f.id,
-        date: dto.date,
-        montant: dto.montant,
-        mode: dto.mode ?? null,
-        reference: dto.reference?.trim() ?? '',
-        creeParId: acteurId,
-      },
-    });
-    await this.signalerSiPayee(f.id, Number(dto.montant), acteurId);
+    await this.enregistrerPaiement(f.id, dto, acteurId);
     return this.factureCentrale(societeId, factureId);
   }
 

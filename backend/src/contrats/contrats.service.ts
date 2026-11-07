@@ -280,10 +280,12 @@ export class ContratsService {
   async retirerEnvoi(societeId: string, dossierId: string) {
     const c = await this.charger(societeId, dossierId);
     if (c.statut !== 'envoye') throw new ConflictException('Seul un contrat envoyé non signé se retire.');
-    await this.prisma.contrat.update({
-      where: { id: c.id },
+    // Conditionné sur le statut : une signature arrivée entre-temps gagne.
+    const { count } = await this.prisma.contrat.updateMany({
+      where: { id: c.id, statut: 'envoye' },
       data: { statut: 'brouillon', tokenPublicHash: null, dateEnvoi: null },
     });
+    if (count === 0) throw new ConflictException('Ce contrat vient d’être signé — il ne se retire plus.');
     return this.get(societeId, dossierId);
   }
 
@@ -292,8 +294,9 @@ export class ContratsService {
     const c = await this.charger(societeId, dossierId);
     if (c.statut === 'signe') throw new ConflictException('Ce contrat est déjà signé.');
     if (c.statut === 'brouillon') this.exigerPret(c);
-    await this.prisma.contrat.update({
-      where: { id: c.id },
+    // Conditionné sur le statut lu : une autre signature arrivée entre-temps gagne.
+    const { count } = await this.prisma.contrat.updateMany({
+      where: { id: c.id, statut: c.statut },
       data: {
         statut: 'signe',
         signeLe: new Date(),
@@ -303,6 +306,7 @@ export class ContratsService {
         tokenPublicHash: null,
       },
     });
+    if (count === 0) throw new ConflictException('Ce contrat vient de changer — rechargez la page.');
     await this.notifierSignature(societeId, dossierId, userId);
     return this.get(societeId, dossierId);
   }

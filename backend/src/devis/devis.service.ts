@@ -514,11 +514,14 @@ export class DevisService {
     parId: string | null,
   ) {
     const { societeId, onboard } = await this.prisma.$transaction(async (tx) => {
-      const { societeId } = await tx.devis.update({
-        where: { id: devisId },
+      // Conditionné sur « envoyé » : le client (lien) et l'équipe (saisie)
+      // peuvent répondre en même temps — la première réponse gagne.
+      const repondu = await tx.devis.updateMany({
+        where: { id: devisId, statut: 'envoye' },
         data: { statut: reponse, dateReponse: new Date() },
-        select: { societeId: true },
       });
+      if (repondu.count === 0) throw new ConflictException('Ce devis a déjà reçu une réponse.');
+      const { societeId } = await tx.devis.findUniqueOrThrow({ where: { id: devisId }, select: { societeId: true } });
       if (!dossierCrmId) return { societeId, onboard: null };
       // Dossier déclaré perdu pendant que l'offre attendait : rien ne bascule.
       const { statut } = await tx.dossierCrm.findUniqueOrThrow({
