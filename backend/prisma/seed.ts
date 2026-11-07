@@ -126,6 +126,8 @@ async function main() {
   // clients. Rend `prisma db seed` rejouable sans reset.
   await prisma.canal.deleteMany({ where: { societeId: grey.id } });
   await prisma.facture.deleteMany({ where: { societeId: grey.id } });
+  // Marques de numérotation : la démo repart de son numéro de départ.
+  await prisma.sequenceFacture.deleteMany({ where: { societeId: grey.id } });
   await prisma.devis.deleteMany({ where: { societeId: grey.id } });
   await prisma.dossierCrm.deleteMany({ where: { societeId: grey.id } });
   await prisma.collaborateur.deleteMany({ where: { societeId: grey.id } });

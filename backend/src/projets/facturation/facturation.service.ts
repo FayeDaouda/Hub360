@@ -129,13 +129,15 @@ export class FacturationService {
       );
     }
 
-    const data: Prisma.FactureUpdateInput = {};
+    const data: Prisma.FactureUpdateManyMutationInput = {};
     if (dto.montantHt !== undefined) data.montantHt = dto.montantHt;
     if (dto.tauxTva !== undefined) data.tauxTva = dto.tauxTva;
     if (dto.echeanceLe !== undefined) data.echeanceLe = dto.echeanceLe;
     if (dto.libelle !== undefined) data.libelle = dto.libelle.trim();
 
-    await this.prisma.facture.update({ where: { id: facture.id }, data });
+    // Conditionné sur « brouillon » : une émission arrivée entre-temps gagne.
+    const { count } = await this.prisma.facture.updateMany({ where: { id: facture.id, statut: 'brouillon' }, data });
+    if (count === 0) throw new ConflictException('Facture émise — non modifiable. Créez un avoir pour la corriger.');
     return this.formater(projetId);
   }
 
@@ -188,14 +190,19 @@ export class FacturationService {
 
   // Avoir d'une facture émise, avec ou sans projet (facture directe d'un lead,
   // devis libre converti — audit du 07/11/2026). `projetId` restreint la
-  // recherche à ce projet (route du projet). `apres` s'exécute dans la
-  // transaction de l'avoir : la décision du contrôle interne est écrite avec
-  // lui, ou pas du tout. Renvoie l'id de l'avoir.
+  // recherche à ce projet (route du projet). `avant` et `apres` s'exécutent
+  // dans la transaction de l'avoir : la décision du contrôle interne est écrite
+  // avec lui, ou pas du tout — `avant` pour qu'elle précède l'avoir dans le
+  // journal (ADR 0002), `apres` pour y rattacher l'avoir. Renvoie son id.
   async emettreAvoir(
     societeId: string,
     factureId: string,
     acteurId: string,
-    options: { projetId?: string; apres?: (tx: Prisma.TransactionClient, avoirId: string) => Promise<void> } = {},
+    options: {
+      projetId?: string;
+      avant?: (tx: Prisma.TransactionClient) => Promise<void>;
+      apres?: (tx: Prisma.TransactionClient, avoirId: string) => Promise<void>;
+    } = {},
   ): Promise<string> {
     const facture = await this.prisma.facture.findFirst({
       where: { id: factureId, societeId, ...(options.projetId && { projetId: options.projetId }) },
@@ -213,6 +220,7 @@ export class FacturationService {
 
     let avoirId = '';
     await this.avecSequence(societeId, codeDossier, async (tx, seq) => {
+      if (options.avant) await options.avant(tx);
       // Annulation conditionnée sur `statut` : deux avoirs concurrents sur la
       // même facture sont exclus (le 2ᵉ voit statut ≠ emise).
       const r = await tx.facture.updateMany({

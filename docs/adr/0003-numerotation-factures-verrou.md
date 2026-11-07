@@ -69,3 +69,23 @@ d'émission, sans course perdue, quel que soit le nombre d'émissions.
   (10 passages sur 10 ; le même test échouait en 409 sans le verrou) ; un test
   unitaire vérifie que le verrou est pris avant la lecture du plus grand
   numéro.
+
+## Amendement du 07/11/2026 : marque du dernier numéro attribué
+
+- Contexte : l'audit du 07/11/2026 a montré que la suppression définitive d'un
+  dossier (Administrateur HUB, CIO) peut effacer la dernière facture émise ;
+  « le plus grand émis + 1 » réattribuait alors son numéro légal à une autre
+  facture. Le user a gardé la suppression sans limite, à condition qu'aucun
+  numéro ne soit jamais réattribué.
+- Décision : la table `sequences_factures` (`SequenceFacture`) mémorise, par
+  société, préfixe et année, le dernier numéro légal attribué. Elle est écrite
+  dans la transaction d'émission, sous le verrou, et pré-remplie par la
+  migration `20261107120000_numeros_jamais_reutilises`. Le prochain numéro vaut
+  `max(plus grand émis encore présent, marque) + 1`.
+- Ce n'est pas le « vrai compteur » écarté plus haut : la marque ne remplace
+  pas les factures, elle ne fait que relever le plancher. Un changement de
+  format ou de préfixe du CFO part d'une autre marque (autre préfixe), comme
+  avant.
+- Conséquence : la séquence peut avoir des trous (numéros de factures
+  supprimées), jamais de doublon. La suppression garde une copie complète de
+  ce qu'elle efface (`interventions_hub.archive`).

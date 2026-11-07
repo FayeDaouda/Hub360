@@ -217,51 +217,59 @@ export class InterventionsService {
       OR: [...(projectId ? [{ projetId: projectId }] : []), ...(dossierId ? [{ dossierCrmId: dossierId }] : [])],
     };
 
-    await this.prisma.$transaction(async (tx) => {
-      const [invoices, issued, payments, offers, cards, tasks] = await Promise.all([
-        tx.facture.count({ where: invoiceScope }),
-        tx.facture.count({ where: { ...invoiceScope, emiseLe: { not: null } } }),
-        tx.paiement.count({ where: { facture: invoiceScope } }),
-        tx.devis.count({ where: offerScope }),
-        projectId ? tx.carteProjet.count({ where: { projetId: projectId } }) : 0,
-        projectId ? tx.tacheProjet.count({ where: { projetId: projectId } }) : 0,
-      ]);
-      const offerIds = (await tx.devis.findMany({ where: offerScope, select: { id: true } })).map((o) => o.id);
-      const contractScope: Prisma.ContratWhereInput = {
-        societeId: companyId,
-        OR: [...(dossierId ? [{ dossierCrmId: dossierId }] : []), { devisId: { in: offerIds } }],
-      };
-      // Copie écrite avant l'effacement, dans la même transaction.
-      const [archivedInvoices, archivedOffers, archivedContracts] = await Promise.all([
-        tx.facture.findMany({ where: invoiceScope, include: { paiements: true, lignes: true, demandesAvoir: true } }),
-        tx.devis.findMany({ where: offerScope, include: { lignes: true } }),
-        tx.contrat.findMany({ where: contractScope, include: { annexes: true } }),
-      ]);
-      // Décimaux et dates en texte : une copie JSON fidèle, lisible telle quelle.
-      const archive = JSON.parse(
-        JSON.stringify({ factures: archivedInvoices, offres: archivedOffers, contrats: archivedContracts }),
-      ) as Prisma.InputJsonObject;
-      await tx.contrat.deleteMany({ where: contractScope });
-      await tx.facture.deleteMany({ where: { ...invoiceScope, factureOrigineId: { not: null } } });
-      await tx.facture.deleteMany({ where: invoiceScope });
-      await tx.devis.deleteMany({ where: offerScope });
-      if (projectId) await tx.projet.delete({ where: { id: projectId } });
-      if (dossierId) await tx.dossierCrm.delete({ where: { id: dossierId } });
-      const parts = [
-        dossierId && 'dossier CRM',
-        projectId && `projet (${cards} cartes, ${tasks} tâches)`,
-        `${offers} offre(s)`,
-        `${invoices} facture(s) dont ${issued} émise(s)`,
-        `${payments} paiement(s)`,
-      ].filter(Boolean);
-      await this.record(
-        tx,
-        companyId,
-        actorId,
-        { type: 'suppression', cible: code, detail: `Supprimés : ${parts.join(', ')}`, motif },
-        archive,
-      );
-    });
+    await this.prisma.$transaction(
+      async (tx) => {
+        const [invoices, issued, payments, offers, cards, tasks] = await Promise.all([
+          tx.facture.count({ where: invoiceScope }),
+          tx.facture.count({ where: { ...invoiceScope, emiseLe: { not: null } } }),
+          tx.paiement.count({ where: { facture: invoiceScope } }),
+          tx.devis.count({ where: offerScope }),
+          projectId ? tx.carteProjet.count({ where: { projetId: projectId } }) : 0,
+          projectId ? tx.tacheProjet.count({ where: { projetId: projectId } }) : 0,
+        ]);
+        const offerIds = (await tx.devis.findMany({ where: offerScope, select: { id: true } })).map((o) => o.id);
+        const contractScope: Prisma.ContratWhereInput = {
+          societeId: companyId,
+          OR: [...(dossierId ? [{ dossierCrmId: dossierId }] : []), { devisId: { in: offerIds } }],
+        };
+        // Copie écrite avant l'effacement, dans la même transaction.
+        const [archivedInvoices, archivedOffers, archivedContracts] = await Promise.all([
+          tx.facture.findMany({ where: invoiceScope, include: { paiements: true, lignes: true, demandesAvoir: true } }),
+          tx.devis.findMany({ where: offerScope, include: { lignes: true } }),
+          tx.contrat.findMany({ where: contractScope, include: { annexes: true } }),
+        ]);
+        // Décimaux, dates et ordres du journal (BigInt) en texte : une copie JSON
+        // fidèle, lisible telle quelle.
+        const archive = JSON.parse(
+          JSON.stringify(
+            { factures: archivedInvoices, offres: archivedOffers, contrats: archivedContracts },
+            (_k, v) => (typeof v === 'bigint' ? v.toString() : v),
+          ),
+        ) as Prisma.InputJsonObject;
+        await tx.contrat.deleteMany({ where: contractScope });
+        await tx.facture.deleteMany({ where: { ...invoiceScope, factureOrigineId: { not: null } } });
+        await tx.facture.deleteMany({ where: invoiceScope });
+        await tx.devis.deleteMany({ where: offerScope });
+        if (projectId) await tx.projet.delete({ where: { id: projectId } });
+        if (dossierId) await tx.dossierCrm.delete({ where: { id: dossierId } });
+        const parts = [
+          dossierId && 'dossier CRM',
+          projectId && `projet (${cards} cartes, ${tasks} tâches)`,
+          `${offers} offre(s)`,
+          `${invoices} facture(s) dont ${issued} émise(s)`,
+          `${payments} paiement(s)`,
+        ].filter(Boolean);
+        await this.record(
+          tx,
+          companyId,
+          actorId,
+          { type: 'suppression', cible: code, detail: `Supprimés : ${parts.join(', ')}`, motif },
+          archive,
+        );
+        // Copie des pièces (data URI) : plus que les 5 s par défaut de Prisma.
+      },
+      { timeout: 30_000 },
+    );
     return this.state(companyId, code);
   }
 

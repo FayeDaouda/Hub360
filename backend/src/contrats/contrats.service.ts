@@ -359,8 +359,10 @@ export class ContratsService {
   async signerPublic(token: string, dto: SignerContratDto, ip: string | null) {
     const c = await this.chargerParToken(token);
     if (c.statut !== 'envoye') throw new ConflictException('Ce contrat n’attend pas de signature.');
+    // Lié au jeton présenté : un contrat retiré puis renvoyé entre-temps (autre
+    // lien, contenu peut-être modifié) n'est pas signé par l'ancien lien.
     const { count } = await this.prisma.contrat.updateMany({
-      where: { id: c.id, statut: 'envoye' },
+      where: { id: c.id, statut: 'envoye', tokenPublicHash: hacherJeton(token) },
       data: {
         statut: 'signe',
         signeLe: new Date(),

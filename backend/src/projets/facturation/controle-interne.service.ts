@@ -99,11 +99,14 @@ export class ControleInterneService {
       return { emis: false, seuil };
     }
     // Demande validée écrite DANS la transaction de l'avoir : si l'avoir
-    // échoue, aucune demande « validée » ne reste sans avoir.
+    // échoue, aucune demande « validée » ne reste sans avoir. Créée avant lui
+    // (ordre du journal : demande, puis avoir), l'avoir y est rattaché après.
+    let demandeId = '';
     await this.facturation.emettreAvoir(societeId, factureId, acteur.userId, {
       ...(projetId && { projetId }),
-      apres: async (tx, avoirId) => {
-        await tx.demandeAvoir.create({
+      avant: async (tx) => {
+        const maintenant = new Date();
+        ({ id: demandeId } = await tx.demandeAvoir.create({
           data: {
             societeId,
             factureId,
@@ -112,10 +115,14 @@ export class ControleInterneService {
             montantTtc,
             demandeParId: acteur.userId,
             statut: 'valide',
-            decideLe: new Date(),
-            avoirId,
+            demandeLe: maintenant,
+            decideLe: maintenant,
           },
-        });
+          select: { id: true },
+        }));
+      },
+      apres: async (tx, avoirId) => {
+        await tx.demandeAvoir.update({ where: { id: demandeId }, data: { avoirId } });
       },
     });
     await this.notifications.envoyer({
@@ -192,12 +199,13 @@ export class ControleInterneService {
       // Validation et avoir dans la même transaction : un avoir qui échoue
       // laisse la demande « à valider », que le CEO peut redécider.
       await this.facturation.emettreAvoir(societeId, d.factureId, acteur.userId, {
-        apres: async (tx, avoirId) => {
-          const maj = await tx.demandeAvoir.updateMany({
-            where: { id: d.id, statut: 'a_valider' },
-            data: { ...decision, avoirId },
-          });
+        // Décision avant l'avoir (ordre du journal), avoir rattaché après.
+        avant: async (tx) => {
+          const maj = await tx.demandeAvoir.updateMany({ where: { id: d.id, statut: 'a_valider' }, data: decision });
           if (!maj.count) throw new ConflictException('Cette demande a déjà été décidée.');
+        },
+        apres: async (tx, avoirId) => {
+          await tx.demandeAvoir.update({ where: { id: d.id }, data: { avoirId } });
         },
       });
     } else {
