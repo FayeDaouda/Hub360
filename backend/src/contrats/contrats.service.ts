@@ -372,7 +372,8 @@ export class ContratsService {
         signeIp: ip,
       },
     });
-    if (count === 0) throw new ConflictException('Ce contrat vient d’être signé.');
+    if (count === 0)
+      throw new ConflictException('Ce lien n’est plus valable : le contrat vient d’être signé ou renvoyé.');
     await this.notifierSignature(c.societeId, c.dossierCrmId, null);
     return this.getPublic(token);
   }
