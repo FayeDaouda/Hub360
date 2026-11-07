@@ -184,6 +184,14 @@ export function creerAvoir(
     body: demande,
   });
 }
+// Avoir par l'id de la facture (Finances), avec ou sans projet.
+export function creerAvoirParId(
+  slug: string,
+  factureId: string,
+  demande: { motif: MotifAvoir; commentaire: string },
+): Promise<FactureCentrale> {
+  return apiSociete<FactureCentrale>(slug, `/factures/${factureId}/avoir`, { method: 'POST', body: demande });
+}
 export const getAvoirsAValider = (slug: string) => apiSociete<AvoirAValider[]>(slug, '/factures/avoirs/a-valider');
 export const deciderAvoir = (slug: string, id: string, valide: boolean, motifRefus?: string) =>
   apiSociete<AvoirAValider[]>(slug, `/factures/avoirs/${id}/decision`, {

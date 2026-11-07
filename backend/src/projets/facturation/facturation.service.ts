@@ -181,9 +181,25 @@ export class FacturationService {
   // Correction d'une facture émise (cadrage §5) : on n'édite pas, on émet un
   // avoir qui la porte en négatif et bascule l'originale en « annulée ».
   async creerAvoir(societeId: string, projetId: string, factureId: string, acteurId: string) {
-    const projet = await chargerProjet(this.prisma, societeId, projetId);
+    await chargerProjet(this.prisma, societeId, projetId);
+    await this.emettreAvoir(societeId, factureId, acteurId, { projetId });
+    return this.formater(projetId);
+  }
+
+  // Avoir d'une facture émise, avec ou sans projet (facture directe d'un lead,
+  // devis libre converti — audit du 07/11/2026). `projetId` restreint la
+  // recherche à ce projet (route du projet). `apres` s'exécute dans la
+  // transaction de l'avoir : la décision du contrôle interne est écrite avec
+  // lui, ou pas du tout. Renvoie l'id de l'avoir.
+  async emettreAvoir(
+    societeId: string,
+    factureId: string,
+    acteurId: string,
+    options: { projetId?: string; apres?: (tx: Prisma.TransactionClient, avoirId: string) => Promise<void> } = {},
+  ): Promise<string> {
     const facture = await this.prisma.facture.findFirst({
-      where: { id: factureId, projetId, societeId },
+      where: { id: factureId, societeId, ...(options.projetId && { projetId: options.projetId }) },
+      include: { projet: { select: { code: true } }, dossierCrm: { select: { code: true } } },
     });
     if (!facture) throw new NotFoundException('Facture introuvable');
     if (facture.estAvoir) {
@@ -192,8 +208,11 @@ export class FacturationService {
     if (facture.statut !== 'emise') {
       throw new ConflictException('Seule une facture émise peut être annulée par un avoir.');
     }
+    // Code du dossier pour la référence : celui du projet, sinon du dossier CRM.
+    const codeDossier = facture.projet?.code ?? facture.dossierCrm?.code ?? null;
 
-    await this.avecSequence(societeId, projet.code, async (tx, seq) => {
+    let avoirId = '';
+    await this.avecSequence(societeId, codeDossier, async (tx, seq) => {
       // Annulation conditionnée sur `statut` : deux avoirs concurrents sur la
       // même facture sont exclus (le 2ᵉ voit statut ≠ emise).
       const r = await tx.facture.updateMany({
@@ -201,10 +220,12 @@ export class FacturationService {
         data: { statut: 'annulee', annuleeLe: new Date() },
       });
       if (r.count === 0) throw new ConflictException('Facture déjà annulée.');
-      await tx.facture.create({
+      const avoir = await tx.facture.create({
         data: {
           societeId,
-          projetId,
+          projetId: facture.projetId,
+          // Suit sa facture directe à l'Onboard (rattachée au projet avec elle).
+          dossierCrmId: facture.dossierCrmId,
           ...seq,
           statut: 'emise',
           estAvoir: true,
@@ -217,9 +238,12 @@ export class FacturationService {
           factureOrigineId: facture.id,
           libelle: `Avoir sur ${refFacture(facture)}`,
         },
+        select: { id: true },
       });
+      avoirId = avoir.id;
+      if (options.apres) await options.apres(tx, avoir.id);
     });
-    return this.formater(projetId);
+    return avoirId;
   }
 
   async ajouterPaiement(

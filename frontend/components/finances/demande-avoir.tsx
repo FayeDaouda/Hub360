@@ -2,26 +2,30 @@
 
 import { useState } from 'react';
 import { ApiError } from '@/lib/client-api';
-import { creerAvoir, LIBELLE_MOTIF_AVOIR, type MotifAvoir } from '@/lib/facturation';
+import { creerAvoir, creerAvoirParId, LIBELLE_MOTIF_AVOIR, type MotifAvoir } from '@/lib/facturation';
 import { formatAmount } from '@hub/domain';
-import type { Facturation } from '@/lib/types';
+import type { Facturation, FactureCentrale } from '@/lib/types';
 import { CloseButton, Modal } from '@/components/ui/dialog';
 import { Field, FieldError } from '@/components/ui/field';
 
 // Demande d'avoir (contrôle interne, revue CFO 20/10/2026) : motif choisi et
 // précisé, CEO prévenu ; au-delà du seuil (Réglages), le CEO valide avant
 // l'émission et la facture reste émise d'ici là.
+// Deux points d'entrée : la page du projet (route du projet, renvoie la
+// facturation du projet) et Finances (route par l'id de la facture, avec ou
+// sans projet — renvoie la facture).
+type Cible =
+  | { projetId: string; onFait: (f: Facturation) => void }
+  | { projetId?: undefined; onFait: (f: FactureCentrale) => void };
+
 export function DemandeAvoir({
   slug,
-  projetId,
   facture,
-  onFait,
   onClose,
-}: {
+  ...cible
+}: Cible & {
   slug: string;
-  projetId: string;
   facture: { id: string; reference: string | null; montantTtc: number };
-  onFait: (f: Facturation) => void;
   onClose: () => void;
 }) {
   const [motif, setMotif] = useState<MotifAvoir | ''>('');
@@ -35,10 +39,19 @@ export function DemandeAvoir({
     setEnvoi(true);
     setErreur(null);
     try {
-      const f = await creerAvoir(slug, projetId, facture.id, { motif, commentaire: commentaire.trim() });
-      onFait(f);
+      const demande = { motif, commentaire: commentaire.trim() };
+      let statut: string | undefined;
+      if (cible.projetId !== undefined) {
+        const f = await creerAvoir(slug, cible.projetId, facture.id, demande);
+        cible.onFait(f);
+        statut = f.factures.find((x) => x.id === facture.id)?.statut;
+      } else {
+        const f = await creerAvoirParId(slug, facture.id, demande);
+        cible.onFait(f);
+        statut = f.statut;
+      }
       // Toujours émise : au-delà du seuil, la demande attend le CEO.
-      if (f.factures.find((x) => x.id === facture.id)?.statut === 'emise') setEnAttente(true);
+      if (statut === 'emise') setEnAttente(true);
       else onClose();
     } catch (e) {
       setErreur(e instanceof ApiError ? e.message : 'Demande impossible.');

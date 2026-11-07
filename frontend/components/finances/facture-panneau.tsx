@@ -6,7 +6,6 @@ import { BellRing, Download, Undo2 } from 'lucide-react';
 import {
   ajouterPaiementCentrale,
   emettreFactureCentrale,
-  getFactureCentrale,
   lienFacturationProjet,
   relancerFacture,
   supprimerFactureCentrale,
@@ -271,8 +270,8 @@ export function FacturePanneau({
             <BellRing size={14} aria-hidden /> Relancer
           </button>
         )}
-        {/* Avoir motivé (contrôle interne) : facture émise d'un projet. */}
-        {f.statut === 'emise' && !f.estAvoir && f.projet && droits.validation && !f.avoirEnAttente && (
+        {/* Avoir motivé (contrôle interne) : toute facture émise, avec ou sans projet. */}
+        {f.statut === 'emise' && !f.estAvoir && droits.validation && !f.avoirEnAttente && (
           <button type="button" className="btn-ghost" disabled={enCours} onClick={() => setAvoir(true)}>
             <Undo2 size={14} aria-hidden /> Faire un avoir
           </button>
@@ -293,16 +292,11 @@ export function FacturePanneau({
         </button>
       </div>
       {/* Dans le panneau : un clic dans la fenêtre ne ferme pas le panneau. */}
-      {avoir && f.projet && (
+      {avoir && (
         <DemandeAvoir
           slug={slug}
-          projetId={f.projet.id}
           facture={{ id: f.id, reference: f.reference, montantTtc: f.montantTtc }}
-          onFait={() =>
-            getFactureCentrale(slug, f.id)
-              .then(onMaj)
-              .catch(() => undefined)
-          }
+          onFait={onMaj}
           onClose={() => setAvoir(false)}
         />
       )}
