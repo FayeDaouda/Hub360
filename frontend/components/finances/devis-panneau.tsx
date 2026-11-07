@@ -149,7 +149,8 @@ export function DevisPanneau({ slug, devis: d, document, droits, onMaj, onClose,
             onClick={async () =>
               (await confirmer({
                 titre: 'Convertir ce devis en facture ?',
-                message: 'La facture est émise tout de suite, avec un numéro définitif.',
+                message:
+                  'Une facture brouillon est créée. Elle reçoit son numéro définitif à l’émission, après validation.',
                 confirmer: 'Convertir',
               })) && agir(() => convertirDevis(slug, d.id), onClose)
             }

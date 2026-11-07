@@ -398,16 +398,21 @@ export class DevisService {
     return this.get(societeId, id);
   }
 
-  // Conversion en facture (le geste « un clic » identifié comme la vraie
-  // valeur à reprendre de Zervant) — additionne les lignes en un montantHt
-  // unique plutôt que de refondre Facture pour lui ajouter des lignes
-  // (système déjà livré et testé, cf. cadrage « Devis »). Le détail ligne par
-  // ligne reste consultable sur CE devis, retrouvable depuis la facture via
-  // devisOrigineId.
-  async convertir(societeId: string, id: string, acteurId: string) {
+  // Conversion en facture (le geste « un clic » repris de Zervant) —
+  // additionne les lignes en un montantHt unique plutôt que de refondre
+  // Facture pour lui ajouter des lignes (cf. cadrage « Devis »). Le détail
+  // ligne par ligne reste consultable sur CE devis, retrouvable depuis la
+  // facture via devisOrigineId. La facture naît brouillon (décision du
+  // 07/11/2026) : l'émission passe par le circuit habituel.
+  async convertir(societeId: string, id: string) {
     const devis = await this.charger(societeId, id);
     if (devis.statut !== 'accepte') {
       throw new ConflictException('Seul un devis accepté peut être converti en facture.');
+    }
+    // Offre d'un dossier CRM : l'Onboard prépare déjà ses factures (F1/F2/F3)
+    // depuis l'offre acceptée — la convertir la facturerait deux fois.
+    if (devis.dossierCrmId) {
+      throw new ConflictException("L'offre d'un dossier CRM est facturée par son projet, pas par conversion.");
     }
 
     const { montantHt, montantTva } = devis.lignes.reduce(
@@ -431,21 +436,13 @@ export class DevisService {
     // prestation de service, jamais la vente d'un bien.
     const type = projet ? typeFactureDepuisNature(projet.nature) : 'honoraires';
 
-    const factureId = await this.facturation.creerDepuisDevis(
-      societeId,
-      {
-        projetId: devis.projetId,
-        type,
-        libelle: `${refDevis(devis)} converti — ${plural(devis.lignes.length, 'ligne')}`,
-        montantHt,
-        tauxTva: tauxTvaEffectif,
-        devisOrigineId: devis.id,
-      },
-      acteurId,
-    );
-    await this.prisma.devis.update({
-      where: { id: devis.id },
-      data: { statut: 'transforme' },
+    const factureId = await this.facturation.creerDepuisDevis(societeId, {
+      projetId: devis.projetId,
+      type,
+      libelle: `${refDevis(devis)} converti — ${plural(devis.lignes.length, 'ligne')}`,
+      montantHt,
+      tauxTva: tauxTvaEffectif,
+      devisOrigineId: devis.id,
     });
     return { devis: await this.get(societeId, id), factureId };
   }

@@ -174,7 +174,7 @@ export class FacturationService {
   async supprimer(societeId: string, projetId: string, factureId: string) {
     await chargerProjet(this.prisma, societeId, projetId);
     const facture = await this.brouillon(projetId, factureId);
-    await this.prisma.facture.delete({ where: { id: facture.id } });
+    await this.supprimerBrouillon(facture);
     return this.formater(projetId);
   }
 
@@ -611,9 +611,23 @@ export class FacturationService {
       await this.supprimer(societeId, f.projetId, factureId);
       return { ok: true };
     }
-    const { count } = await this.prisma.facture.deleteMany({ where: { id: f.id, statut: 'brouillon' } });
-    if (count === 0) throw new ConflictException('Facture émise — non modifiable. Créez un avoir pour la corriger.');
+    await this.supprimerBrouillon(f);
     return { ok: true };
+  }
+
+  // Suppression d'un brouillon, conditionnée sur son statut (une émission
+  // concurrente gagne). Brouillon né d'une conversion : son devis redevient
+  // « accepté », pour pouvoir être converti à nouveau.
+  private async supprimerBrouillon(f: { id: string; devisOrigineId: string | null }) {
+    await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.facture.deleteMany({ where: { id: f.id, statut: 'brouillon' } });
+      if (count === 0) throw new ConflictException('Facture émise — non modifiable. Créez un avoir pour la corriger.');
+      if (f.devisOrigineId)
+        await tx.devis.updateMany({
+          where: { id: f.devisOrigineId, statut: 'transforme' },
+          data: { statut: 'accepte' },
+        });
+    });
   }
 
   async ajouterPaiementParId(societeId: string, factureId: string, dto: AjouterPaiementDto, acteurId: string) {
@@ -736,12 +750,14 @@ export class FacturationService {
     return { envoye };
   }
 
-  // Émission directe depuis un devis accepté (cf. DevisService.convertir,
-  // module src/devis) : le client a déjà accepté, il n'y a pas de brouillon à
-  // faire valider — la facture naît émise. `devisOrigineId` porte la
-  // traçabilité vers le détail ligne par ligne du devis (Facture reste à
-  // montant unique, cf. cadrage « Devis » — jamais de refonte de ce système
-  // déjà livré et testé pour lui ajouter des lignes).
+  // Conversion d'un devis accepté (cf. DevisService.convertir, module
+  // src/devis) : la facture naît BROUILLON (décision du 07/11/2026) et suit
+  // ensuite le circuit d'émission habituel — validation CFO, contresignature
+  // du CEO au-delà du seuil, échéance posée à l'émission. Le devis passe à
+  // « transformé » dans la même transaction, seulement s'il est encore
+  // « accepté » : un double clic ne crée pas deux factures. `devisOrigineId`
+  // porte la traçabilité vers le détail ligne par ligne du devis (Facture
+  // reste à montant unique, cf. cadrage « Devis »).
   async creerDepuisDevis(
     societeId: string,
     data: {
@@ -752,32 +768,28 @@ export class FacturationService {
       tauxTva: number;
       devisOrigineId: string;
     },
-    acteurId: string,
   ): Promise<string> {
-    let factureId = '';
-    const projet = data.projetId
-      ? await this.prisma.projet.findUnique({ where: { id: data.projetId }, select: { code: true } })
-      : null;
-    await this.avecSequence(societeId, projet?.code ?? null, async (tx, seq) => {
+    return this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.devis.updateMany({
+        where: { id: data.devisOrigineId, societeId, statut: 'accepte' },
+        data: { statut: 'transforme' },
+      });
+      if (count === 0) throw new ConflictException('Ce devis a déjà été converti en facture.');
       const f = await tx.facture.create({
         data: {
           societeId,
           projetId: data.projetId,
-          ...seq,
           type: data.type,
-          statut: 'emise',
+          statut: 'brouillon',
           libelle: data.libelle,
           montantHt: data.montantHt,
           tauxTva: data.tauxTva,
-          emiseLe: new Date(),
-          emiseParId: acteurId,
           devisOrigineId: data.devisOrigineId,
         },
+        select: { id: true },
       });
-      factureId = f.id;
+      return f.id;
     });
-    await this.signalerFacture(factureId, 'facture_emise', acteurId);
-    return factureId;
   }
 
   // Étape H2 — au passage du dossier à « onboard » (appelé DANS la transaction
