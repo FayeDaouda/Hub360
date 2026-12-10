@@ -62,6 +62,13 @@ describe('FiltreExceptionsGlobal', () => {
     expect(reporter.report).not.toHaveBeenCalled();
   });
 
+  it('erreur d’un prestataire avec un type et un statut 401 : reste un 500 (pas de déconnexion du front)', () => {
+    const { host, status } = faireHost();
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    filtre.catch(Object.assign(new Error('invalid_grant'), { type: 'oauth.invalid_grant', status: 401 }), host);
+    expect(status).toHaveBeenCalledWith(500);
+  });
+
   it('une erreur ordinaire avec un statut 4xx mais sans type d’analyseur reste un 500', () => {
     const { host, status } = faireHost();
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);

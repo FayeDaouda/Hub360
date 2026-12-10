@@ -103,10 +103,25 @@ export class FiltreExceptionsGlobal implements ExceptionFilter {
 // envoi trop volumineux, encodage inconnu… Elles portent un `type` et un statut
 // 4xx : une faute du client, jamais une erreur serveur (elles devenaient des
 // 500, avec alerte ; diagnostic du 10/12/2026).
+// Reconnues à leur `type` exact : l'erreur d'un prestataire (Google…) qui
+// porterait aussi un `type` et un statut 401 ne doit pas en profiter.
+const TYPES_ANALYSEUR = new Set([
+  'entity.too.large',
+  'entity.parse.failed',
+  'entity.verify.failed',
+  'encoding.unsupported',
+  'charset.unsupported',
+  'request.aborted',
+  'request.size.invalid',
+  'parameters.too.many',
+  'stream.encoding.set',
+  'stream.not.readable',
+]);
+
 function statutAnalyseurCorps(e: unknown): number | null {
   if (!(e instanceof Error)) return null;
   const { type, status } = e as Error & { type?: unknown; status?: unknown };
-  if (typeof type !== 'string' || typeof status !== 'number') return null;
+  if (typeof type !== 'string' || !TYPES_ANALYSEUR.has(type) || typeof status !== 'number') return null;
   return status >= 400 && status < 500 ? status : null;
 }
 
