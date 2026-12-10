@@ -242,30 +242,30 @@ describe('DevisService.getPublic — remise vue par le client', () => {
   });
 });
 
+// Devis libre (sans dossier CRM) : seule une offre hors CRM se convertit, celle
+// d'un dossier étant facturée par son projet. Le passage à « transformé » se
+// fait dans la transaction de creerDepuisDevis (07/11/2026).
 describe('DevisService.convertir — devis remisé', () => {
   it('la facture issue de la conversion porte le HT remisé', async () => {
-    const { service, facturation, prisma } = monter(offreRow({ statut: 'accepte', remisePct: 10 }));
-    const res = await service.convertir('S1', 'D1', 'U1');
+    const { service, facturation } = monter(offreRow({ statut: 'accepte', remisePct: 10, dossierCrmId: null }));
+    const res = await service.convertir('S1', 'D1');
     expect(facturation.creerDepuisDevis).toHaveBeenCalledWith(
       'S1',
       expect.objectContaining({ montantHt: 2_160_000, tauxTva: 18, devisOrigineId: 'D1' }),
-      'U1',
     );
-    expect(prisma.devis.update).toHaveBeenCalledWith({ where: { id: 'D1' }, data: { statut: 'transforme' } });
     expect(res.factureId).toBe('F-NEW');
   });
 
   it('taux de TVA effectif calculé sur les montants remisés (lignes à taux mixtes)', async () => {
     const exoneree = { ...LIGNE_SU, tauxTva: dec(0) };
     const { service, facturation } = monter(
-      offreRow({ statut: 'accepte', remisePct: 20, lignes: [LIGNE_CO, exoneree] }),
+      offreRow({ statut: 'accepte', remisePct: 20, dossierCrmId: null, lignes: [LIGNE_CO, exoneree] }),
     );
-    await service.convertir('S1', 'D1', 'U1');
+    await service.convertir('S1', 'D1');
     // HT remisé : 1 200 000 + 720 000 ; TVA : 216 000 → 216 000 / 1 920 000 = 11,25 %.
     expect(facturation.creerDepuisDevis).toHaveBeenCalledWith(
       'S1',
       expect.objectContaining({ montantHt: 1_920_000, tauxTva: 11.25 }),
-      'U1',
     );
   });
 });

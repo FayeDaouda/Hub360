@@ -151,7 +151,9 @@ describe('SeuilCeoService · remise de l’offre', () => {
     });
     const m = await s.montantsAffaire([
       facture('F1', { devisEcheancierId: 'OFFRE' }),
-      facture('F2', { projetId: 'P2' }),
+      // Tranche plus petite que l'offre : c'est le TTC remisé de l'offre qui
+      // compte (le plus grand des deux, audit du 07/11/2026).
+      facture('F2', { projetId: 'P2', montantHt: d(3_000_000) }),
     ] as never);
     // 45 000 000 × 1,18 ; 7 500 000 × 1,18.
     expect(m.get('F1')).toBe(53_100_000);
