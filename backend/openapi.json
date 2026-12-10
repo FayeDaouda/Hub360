@@ -1588,6 +1588,84 @@
         ]
       }
     },
+    "/api/societes/{slug}/listes-crm": {
+      "get": {
+        "operationId": "ListesCrmController_lire",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "tags": [
+          "ListesCrm"
+        ]
+      }
+    },
+    "/api/societes/{slug}/listes-crm/{liste}": {
+      "put": {
+        "operationId": "ListesCrmController_modifier",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "liste",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "enum": [
+                "gamme",
+                "standing"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MajListeCrmDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "tags": [
+          "ListesCrm"
+        ]
+      }
+    },
     "/api/societes/{slug}/devis": {
       "get": {
         "operationId": "DevisController_findAll",
@@ -12960,6 +13038,47 @@
             "maxLength": 64
           }
         }
+      },
+      "ValeurListeSaisieDto": {
+        "type": "object",
+        "properties": {
+          "cle": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]{1,40}$"
+          },
+          "libelle": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "archivee": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "libelle",
+          "archivee"
+        ]
+      },
+      "MajListeCrmDto": {
+        "type": "object",
+        "properties": {
+          "motif": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 500
+          },
+          "valeurs": {
+            "maxItems": 30,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ValeurListeSaisieDto"
+            }
+          }
+        },
+        "required": [
+          "motif",
+          "valeurs"
+        ]
       },
       "LigneDevisDto": {
         "type": "object",

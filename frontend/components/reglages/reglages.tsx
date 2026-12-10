@@ -85,7 +85,7 @@ export function Reglages({ slug }: { slug: string }) {
   const lienAdministration = donnees.disponible && section !== 'administration' && (
     <p className="reg-pied">
       <button type="button" className="lien-inline" onClick={() => choisir('administration')}>
-        Autres paramètres : rôles, localités, contrats
+        Autres paramètres : rôles, localités, listes du CRM, contrats
       </button>
     </p>
   );

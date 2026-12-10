@@ -820,6 +820,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/societes/{slug}/listes-crm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ListesCrmController_lire"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/societes/{slug}/listes-crm/{liste}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["ListesCrmController_modifier"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/societes/{slug}/devis": {
         parameters: {
             query?: never;
@@ -5110,6 +5142,15 @@ export interface components {
             orangeMoney?: string;
             confirmation?: string;
         };
+        ValeurListeSaisieDto: {
+            cle?: string;
+            libelle: string;
+            archivee: boolean;
+        };
+        MajListeCrmDto: {
+            motif: string;
+            valeurs: components["schemas"]["ValeurListeSaisieDto"][];
+        };
         LigneDevisDto: {
             produitServiceId?: string;
             designation: string;
@@ -8183,6 +8224,53 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    ListesCrmController_lire: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    ListesCrmController_modifier: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+                liste: "gamme" | "standing";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MajListeCrmDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
             };
         };
     };
