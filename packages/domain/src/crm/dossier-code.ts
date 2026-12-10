@@ -1,5 +1,6 @@
 import { yearOf } from '../dates';
 import { stripAccents } from '../text';
+import type { CrmClientForCode } from './profile';
 // Nomenclature du code dossier / projet — règle Grey Concrete v2, validée
 // (étape B de l'intégration CRM, sept. 2026).
 //
@@ -134,7 +135,7 @@ function segmentRaisonSociale(nom: string): string {
 
 // Segment CLIENT. Chaîne vide si le nom manque — l'appelant décide quoi en
 // faire (l'aperçu de la modale affiche « ??? » à sa place).
-export function clientSegment(client: { nom: string; type: string; sigle?: string | null }): string {
+export function clientSegment(client: CrmClientForCode): string {
   if (isLegalEntity(client.type)) {
     // Client antérieur à la maquette : son sigle reste son segment.
     return normalizeAcronym(client.sigle ?? '') || segmentRaisonSociale(client.nom);
@@ -148,15 +149,25 @@ export function clientSegment(client: { nom: string; type: string; sigle?: strin
 
 // Code de base (sans suffixe de doublon). Chaîne vide si une information
 // manque : le formulaire n'affiche pas d'aperçu, le serveur refuse (400).
-export function generateDossierCode(
-  client: { nom: string; type: string; sigle?: string | null },
-  codeLocalite: string,
+export function generateDossierCode(client: CrmClientForCode, localityCode: string, date: Date = new Date()): string {
+  const segClient = clientSegment(client);
+  if (!segClient || !localityCode) return '';
+  return `${segClient}_${localityCode}.${twoDigitYear(date)}`;
+}
+
+// Aperçu pendant la saisie : « ??? » à la place de ce qui manque. Le -2/-3
+// éventuel est tranché par le serveur, qui connaît les codes pris.
+export function previewDossierCode(
+  client: CrmClientForCode | null,
+  localityCode: string | null | undefined,
   date: Date = new Date(),
 ): string {
-  const segClient = clientSegment(client);
-  if (!segClient || !codeLocalite) return '';
-  const aa = String(yearOf(date)).slice(-2);
-  return `${segClient}_${codeLocalite}.${aa}`;
+  const segClient = client ? clientSegment(client) : '';
+  return `${segClient || '???'}_${localityCode || '???'}.${twoDigitYear(date)}`;
+}
+
+function twoDigitYear(date: Date): string {
+  return String(yearOf(date)).slice(-2);
 }
 
 // Ajoute « -2 », « -3 »… tant que `base` (ou une variante) est déjà pris.

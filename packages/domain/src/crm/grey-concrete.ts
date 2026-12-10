@@ -1,6 +1,6 @@
 import { ETAPE } from '../rights';
 import { ROLE_DIR_GC } from '../roles';
-import { generateDossierCode } from './dossier-code';
+import { generateDossierCode, previewDossierCode } from './dossier-code';
 import type { CrmProfile } from './profile';
 
 // Profil CRM de Grey Concrete — une seule version, lue par le back et par
@@ -28,7 +28,7 @@ import type { CrmProfile } from './profile';
 // valide via `finances_devis: validation` — valider une offre, c'est engager
 // un chiffrage (et donner `crm: validation` au CFO lui ouvrirait aussi la
 // création de fiches, la matrice étant cumulative).
-export const GREY_CONCRETE_CRM: CrmProfile = {
+export const GREY_CONCRETE_CRM: CrmProfile = deepFreeze({
   societySlug: 'grey-concrete',
   actions: {
     // Étape à part (31/10/2026) : le bouton se donne seul.
@@ -102,4 +102,15 @@ export const GREY_CONCRETE_CRM: CrmProfile = {
   ],
   // CLIENT_LOC.AA (./dossier-code.ts).
   dossierCode: generateDossierCode,
-};
+  dossierCodePreview: previewDossierCode,
+});
+
+// Gel en profondeur : règles, listes et champs ne se modifient pas en
+// mémoire (le back partage ce profil entre toutes les requêtes).
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const child of Object.values(value)) deepFreeze(child);
+  }
+  return value;
+}

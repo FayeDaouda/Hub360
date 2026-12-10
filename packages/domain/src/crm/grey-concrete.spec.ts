@@ -46,6 +46,79 @@ describe('profil CRM Grey Concrete', () => {
     expect(departs).not.toContain('perdu');
   });
 
+  // Valeurs figées : le serveur exige exactement ces droits (cycle validé
+  // sept. 2026, soumission à part le 31/10/2026). Un changement ici est un
+  // changement de droits, à décider, pas un détail.
+  it('table des actions : statuts, droit exigé, commentaire', () => {
+    expect(GREY_CONCRETE_CRM.actions).toEqual({
+      soumettre: {
+        from: ['nouveau_projet'],
+        to: 'en_validation',
+        module: 'crm.soumission',
+        level: 'ecriture',
+        commentRequired: false,
+      },
+      valider: {
+        from: ['en_validation'],
+        to: 'offre_envoyee',
+        module: 'finances_devis',
+        level: 'validation',
+        commentRequired: false,
+      },
+      renvoyer: {
+        from: ['en_validation'],
+        to: 'nouveau_projet',
+        module: 'finances_devis',
+        level: 'validation',
+        commentRequired: true,
+      },
+      onboarder: {
+        from: ['offre_envoyee'],
+        to: 'onboard',
+        module: 'crm.dossiers',
+        level: 'ecriture',
+        commentRequired: false,
+      },
+      refaire: {
+        from: ['offre_envoyee'],
+        to: 'nouveau_projet',
+        module: 'crm.dossiers',
+        level: 'ecriture',
+        commentRequired: false,
+      },
+      perdre: {
+        from: ['nouveau_projet', 'en_validation', 'offre_envoyee'],
+        to: 'perdu',
+        module: 'crm.dossiers',
+        level: 'ecriture',
+        commentRequired: true,
+      },
+    });
+    expect(GREY_CONCRETE_CRM.ownerRole).toBe('Dir. GC');
+  });
+
+  it('profil gelé : aucune règle ne se modifie en mémoire', () => {
+    expect(Object.isFrozen(GREY_CONCRETE_CRM)).toBe(true);
+    expect(Object.isFrozen(GREY_CONCRETE_CRM.actions.valider)).toBe(true);
+    expect(Object.isFrozen(GREY_CONCRETE_CRM.actions.perdre.from)).toBe(true);
+    expect(Object.isFrozen(GREY_CONCRETE_CRM.requiredFields)).toBe(true);
+    expect(() => {
+      (GREY_CONCRETE_CRM.actions.valider as { level: string }).level = 'lecture';
+    }).toThrow(TypeError);
+  });
+
+  it('aperçu du code pendant la saisie : « ??? » à la place de ce qui manque', () => {
+    const date = new Date('2026-06-15T00:00:00Z');
+    expect(GREY_CONCRETE_CRM.dossierCodePreview(null, null, date)).toBe('???_???.26');
+    expect(GREY_CONCRETE_CRM.dossierCodePreview({ nom: '', type: 'particulier' }, 'ALM', date)).toBe('???_ALM.26');
+    expect(GREY_CONCRETE_CRM.dossierCodePreview({ nom: 'Daouda Faye Sow', type: 'particulier' }, undefined, date)).toBe(
+      'DFS_???.26',
+    );
+    expect(GREY_CONCRETE_CRM.dossierCodePreview({ nom: 'SCI Les Filaos', type: 'sci' }, 'ALM', date)).toBe(
+      'FIL_ALM.26',
+    );
+  });
+
   it('code dossier CLIENT_LOC.AA', () => {
     expect(
       GREY_CONCRETE_CRM.dossierCode(

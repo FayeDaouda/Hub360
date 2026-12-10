@@ -11,7 +11,7 @@ import {
   TypeBien,
 } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
-import { codeWithVariant, generateDossierCode } from '@hub/domain';
+import { codeWithVariant, DEFAULT_CRM_PROFILE } from '@hub/domain';
 import {
   FICHE_VIDE,
   normaliserFiche,
@@ -779,7 +779,7 @@ async function main() {
   const codesPris = new Set<string>();
   const codeDossier = (cfg: Cfg) => {
     const client = clients.find((c) => c.id === cfg.clientId)!;
-    const code = codeWithVariant(generateDossierCode(client, cfg.localiteCode), codesPris);
+    const code = codeWithVariant(DEFAULT_CRM_PROFILE.dossierCode(client, cfg.localiteCode), codesPris);
     codesPris.add(code);
     return code;
   };

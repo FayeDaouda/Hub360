@@ -136,19 +136,30 @@ front.
 1. **Un type `CrmProfile`** (`crm/profile.ts`) : règles des actions du cycle
    (statuts de départ et d'arrivée, droit exigé, commentaire obligatoire),
    statuts où la fiche reste modifiable, rôle propriétaire des dossiers,
-   champs exigés, format du code dossier.
+   champs exigés, format du code dossier et son aperçu pendant la saisie.
+   Le profil est en lecture seule et gelé en mémoire : le back le partage
+   entre toutes les requêtes.
 2. **Un profil, `GREY_CONCRETE_CRM`** (`crm/grey-concrete.ts`), servi à
    toutes les sociétés par `DEFAULT_CRM_PROFILE` tant qu'il est le seul. Le
    choix par société viendra avec le profil d'une deuxième société.
 3. **Le serveur reste seul juge** : le paquet décrit les règles, le back les
    applique (`CrmService`) et l'écran s'en sert pour n'afficher que ce qui
-   est possible. Le back et le front lisent le profil à travers des
-   adaptateurs qui gardent leurs noms (`REGLES_ACTIONS`, `champsManquants`,
-   `ACTIONS_CRM`, `completudeFiche`).
+   est possible. Le back et le front lisent le profil par
+   `DEFAULT_CRM_PROFILE`, la plupart du temps à travers des adaptateurs qui
+   gardent leurs noms (`REGLES_ACTIONS`, `champsManquants`, `ACTIONS_CRM`,
+   `completudeFiche`) ; le code dossier est lu directement (`CrmService`,
+   jeu de démonstration, script de régénération, modale « Nouveau projet »).
 4. **Statuts alignés** : `CRM_STATUSES` doit rester identique à
    l'énumération Prisma `StatutCrm` ; `backend/src/crm/cycle.ts` le vérifie
-   à la compilation.
-5. **Le code dossier suit l'heure de Dakar** des deux côtés (`yearOf`).
+   à la compilation, et le front n'a plus sa propre liste (`StatutCrm =
+CrmStatus`).
+5. **Le code dossier suit l'heure de Dakar** des deux côtés (`yearOf`) ;
+   avant, le back suivait le fuseau du serveur. Sans effet sur un serveur
+   réglé en UTC (Dakar est à UTC+0 toute l'année).
+6. **Choix par société, plus tard** : le profil se résoudra côté serveur à
+   partir de la société de la session, jamais d'un paramètre de la requête,
+   et une société sans profil sera refusée plutôt que de recevoir celui par
+   défaut.
 
 ### Hors profil (lots suivants)
 

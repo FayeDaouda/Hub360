@@ -44,7 +44,6 @@ import {
   RIGHT_LABELS,
   ROLE_CEO,
   todayIso,
-  type Right,
   toIsoDay,
 } from '@hub/domain';
 
@@ -498,7 +497,7 @@ export class CrmService {
 
     if (!aLaPermission(acteur.permissions, regle.module, regle.level)) {
       throw new ForbiddenException(
-        `Action « ${action} » : il faut le droit ${RIGHT_LABELS[regle.level as Right]} sur « ${regle.module} ».`,
+        `Action « ${action} » : il faut le droit ${RIGHT_LABELS[regle.level]} sur « ${regle.module} ».`,
       );
     }
     // Validation de l'offre : au-delà du seuil de contresignature, le CEO seul

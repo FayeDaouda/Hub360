@@ -11,7 +11,7 @@ import {
   versApporteurSaisi,
   type SaisieApporteur,
 } from './fiche-apporteur-champs';
-import { clientSegment, yearOf } from '@hub/domain';
+import { DEFAULT_CRM_PROFILE } from '@hub/domain';
 import type { Client, Localite, NouveauProjetPayload, Personne, Projet, TypeClient } from '@/lib/types';
 import { Modal, ModalHeader } from '@/components/ui/dialog';
 import { FieldError } from '@/components/ui/field';
@@ -53,12 +53,10 @@ export function NouveauProjetModal({ slug, clients, localites, proprietaires, on
 
   // Aperçu du code, segment par segment (« ??? » tant qu'il manque) — le
   // -2/-3 éventuel est tranché par le serveur, qui connaît les codes pris.
-  const segment = clientNouveau
-    ? clientSegment({ nom, type: typeNouveau })
-    : clientExistant
-      ? clientSegment(clientExistant)
-      : '';
-  const code = `${segment || '???'}_${localite?.code ?? '???'}.${String(yearOf()).slice(-2)}`;
+  const code = DEFAULT_CRM_PROFILE.dossierCodePreview(
+    clientNouveau ? { nom, type: typeNouveau } : (clientExistant ?? null),
+    localite?.code,
+  );
 
   const apporteurSaisi = versApporteurSaisi(apporteur);
   const clientSaisi = clientNouveau ? !!nom.trim() : !!clientExistant;

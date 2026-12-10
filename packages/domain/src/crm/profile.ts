@@ -17,6 +17,8 @@
 //    la facturation, les parts F1/F2/F3 ;
 //  - les CGV (frontend/lib/cgv.ts) et les annexes de contrat.
 
+import type { Right } from '../rights';
+
 // Statuts du cycle commercial — identiques à l'énumération Prisma StatutCrm
 // (le back le vérifie à la compilation, backend/src/crm/cycle.ts).
 export const CRM_STATUSES = ['nouveau_projet', 'en_validation', 'offre_envoyee', 'onboard', 'perdu'] as const;
@@ -25,17 +27,20 @@ export type CrmStatus = (typeof CRM_STATUSES)[number];
 export const CRM_ACTIONS = ['soumettre', 'valider', 'renvoyer', 'onboarder', 'refaire', 'perdre'] as const;
 export type CrmAction = (typeof CRM_ACTIONS)[number];
 
-// Niveau exigé sur un module de la matrice (NiveauPermission sans « aucun »).
-export type CrmActionLevel = 'lecture' | 'ecriture' | 'validation';
+// Niveau exigé sur un module de la matrice.
+export type CrmActionLevel = Exclude<Right, 'suppression'>;
 
+// Tout est en lecture seule, et le profil est gelé (./grey-concrete.ts) :
+// le back le partage entre toutes les requêtes, une écriture changerait les
+// droits exigés jusqu'au redémarrage.
 export type CrmActionRule = {
-  from: readonly CrmStatus[];
-  to: CrmStatus;
+  readonly from: readonly CrmStatus[];
+  readonly to: CrmStatus;
   // Module (ou étape) de la matrice des droits.
-  module: string;
-  level: CrmActionLevel;
+  readonly module: string;
+  readonly level: CrmActionLevel;
   // Texte exigé avec l'action (motif, commentaire).
-  commentRequired: boolean;
+  readonly commentRequired: boolean;
 };
 
 // Ce que la complétude de la fiche examine. Les références (localité,
@@ -55,24 +60,30 @@ export type CrmSheetFields = {
 
 export type CrmRequiredField = {
   // Libellé du rappel « il manque … ».
-  label: string;
-  isFilled: (fields: CrmSheetFields) => boolean;
+  readonly label: string;
+  readonly isFilled: (fields: CrmSheetFields) => boolean;
 };
 
 export type CrmClientForCode = { nom: string; type: string; sigle?: string | null };
 
 export type CrmProfile = {
   // Slug de la société (table Societe).
-  societySlug: string;
-  actions: Readonly<Record<CrmAction, CrmActionRule>>;
+  readonly societySlug: string;
+  readonly actions: Readonly<Record<CrmAction, CrmActionRule>>;
   // Statuts où le contenu de la fiche reste modifiable.
-  editableSheetStatuses: readonly CrmStatus[];
+  readonly editableSheetStatuses: readonly CrmStatus[];
   // Rôle dont les titulaires peuvent être propriétaires d'un dossier.
-  ownerRole: string;
+  readonly ownerRole: string;
   // Champs à remplir avant de créer l'offre et de soumettre le dossier.
-  requiredFields: readonly CrmRequiredField[];
+  readonly requiredFields: readonly CrmRequiredField[];
   // Code d'un dossier : chaîne vide si une information manque.
-  dossierCode: (client: CrmClientForCode, localityCode: string, date?: Date) => string;
+  readonly dossierCode: (client: CrmClientForCode, localityCode: string, date?: Date) => string;
+  // Le même, pendant la saisie : « ??? » à la place de ce qui manque.
+  readonly dossierCodePreview: (
+    client: CrmClientForCode | null,
+    localityCode: string | null | undefined,
+    date?: Date,
+  ) => string;
 };
 
 export type SheetCompleteness = { done: number; total: number; missing: string[] };

@@ -24,6 +24,7 @@ export const TOTAL_CHAMPS_FICHE = DEFAULT_CRM_PROFILE.requiredFields.length;
 export function champsManquants(d: ChampsFiche): string[] {
   return sheetCompleteness(DEFAULT_CRM_PROFILE, { ...d, localite: d.localiteId, client: d.clientId }).missing;
 }
+
 // null = fiche complète ; sinon le message à opposer.
 export function motifFicheIncomplete(d: ChampsFiche, pour: string): string | null {
   const manquants = champsManquants(d);
