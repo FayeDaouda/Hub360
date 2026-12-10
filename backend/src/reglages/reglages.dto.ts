@@ -9,6 +9,7 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
   MinLength,
   ValidateNested,
@@ -62,4 +63,11 @@ export class GabaritDto extends MotifDto {
 
 export class ValeursDto extends MotifDto {
   @IsObject() valeurs: Record<string, unknown>;
+}
+
+// Congés payés (10/12/2026) : valeurs versionnées, toutes à la même date d'effet.
+export class CongesDto extends ValeursDto {
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-01$/, { message: "Date d'effet : le 1er d'un mois (AAAA-MM-01)." })
+  effetLe: string;
 }

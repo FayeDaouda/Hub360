@@ -399,7 +399,13 @@ export class AgendaService {
             invites: [],
             annulable: false,
             ...SANS_ACTION,
-            demande: { id: d.id, type: d.type, jours: d.jours, validationFinale: d.validationFinale },
+            demande: {
+              id: d.id,
+              type: d.type,
+              jours: d.jours,
+              decompte: d.decompte,
+              validationFinale: d.validationFinale,
+            },
           })),
       );
   }

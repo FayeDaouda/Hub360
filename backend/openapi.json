@@ -832,6 +832,90 @@
         ]
       }
     },
+    "/api/societes/{slug}/reglages/conges": {
+      "put": {
+        "operationId": "ReglagesController_conges",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CongesDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "tags": [
+          "Reglages"
+        ]
+      }
+    },
+    "/api/societes/{slug}/reglages/conges/versions/{id}/annulation": {
+      "post": {
+        "operationId": "ReglagesController_annulerConges",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MotifDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "tags": [
+          "Reglages"
+        ]
+      }
+    },
     "/api/societes/{slug}/reglages/objectifs": {
       "put": {
         "operationId": "ReglagesController_objectifs",
@@ -12404,6 +12488,7 @@
                 "rdv_modifie",
                 "rdv_rappel",
                 "rdv_reponse",
+                "reglage_conges_modifie",
                 "reglage_gouvernance_modifie",
                 "remboursement_a_traiter",
                 "remboursement_traite",
@@ -12653,6 +12738,42 @@
         },
         "required": [
           "valeurs",
+          "motif"
+        ]
+      },
+      "CongesDto": {
+        "type": "object",
+        "properties": {
+          "valeurs": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "motif": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 500
+          },
+          "effetLe": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-01$"
+          }
+        },
+        "required": [
+          "valeurs",
+          "motif",
+          "effetLe"
+        ]
+      },
+      "MotifDto": {
+        "type": "object",
+        "properties": {
+          "motif": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 500
+          }
+        },
+        "required": [
           "motif"
         ]
       },
@@ -19439,6 +19560,13 @@
               "jours": {
                 "type": "number"
               },
+              "decompte": {
+                "enum": [
+                  "ouvrables",
+                  "ouvres"
+                ],
+                "type": "string"
+              },
               "validationFinale": {
                 "type": "boolean"
               }
@@ -19447,6 +19575,7 @@
               "id",
               "type",
               "jours",
+              "decompte",
               "validationFinale"
             ]
           },

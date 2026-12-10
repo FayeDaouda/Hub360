@@ -12,7 +12,23 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { ouDossierDuCompte } from './mon-compte';
 import { DecisionN1Dto, DeposerAbsenceDto, DeposerRemboursementDto } from './demandes.dto';
 import { agitPourCeo, avecDelegataire } from '../commun/delegation-ceo';
-import { chevauche, joursOuvrables, PART_CELLULE_ABSENTE_ALERTE, soldeConges } from './regles-conges';
+import {
+  chevauche,
+  congePosable,
+  joursDecomptes,
+  LIBELLES_DECOMPTE,
+  legendeAcquisition,
+  prochainTaux,
+  messageAucunJour,
+  messagePose,
+  messagePoseAutresDates,
+  messagePoseN1,
+  type Posable,
+  PART_CELLULE_ABSENTE_ALERTE,
+  posable,
+  soldeConges,
+  valeurAu,
+} from './regles-conges';
 import {
   addDays,
   formatAmount,
@@ -94,9 +110,36 @@ export class DemandesService {
     private notifications: NotificationsService,
   ) {}
 
-  // Jours fériés de la société du salarié (Réglages) : non décomptés.
-  private async feries(societeId: string) {
-    return (await this.reglages.joursFeries([societeId])).get(societeId)!;
+  // Règles de congés de la société du salarié (Réglages, versionnées) et ses
+  // jours fériés (non décomptés).
+  private async contexteConges(societeId: string) {
+    const [feries, regles] = await Promise.all([
+      this.reglages.joursFeries([societeId]),
+      this.reglages.reglesConges([societeId]),
+    ]);
+    return { feries: feries.get(societeId)!, regles: regles.get(societeId)! };
+  }
+
+  // Période d'une demande (dépôt, autres dates proposées ou acceptées) :
+  // délai de pose d'un congé payé selon la règle en vigueur aujourd'hui (les
+  // autres types ne sont jamais bloqués), puis jours décomptés jour par jour
+  // et mode figé sur la demande (celui en vigueur à son premier jour).
+  private async periodeConge(
+    dossier: { societeId: string; dateEntree: string | null; finEssai: string | null },
+    type: string,
+    debut: string,
+    fin: string,
+    refus: (p: Posable) => string,
+  ) {
+    const { feries, regles } = await this.contexteConges(dossier.societeId);
+    if (type === 'conge_paye') {
+      const p = posable(regles, dossier, todayIso());
+      if (!congePosable(p, debut)) throw new BadRequestException(refus(p));
+    }
+    const decompte = valeurAu(regles.decompte, debut);
+    const jours = joursDecomptes(debut, fin, feries, regles);
+    if (jours === 0) throw new BadRequestException(messageAucunJour(decompte));
+    return { jours, decompte };
   }
 
   // --- Salarié (Mon espace) ------------------------------------------------------
@@ -120,7 +163,7 @@ export class DemandesService {
     if (N1_DES_ROLES[role]) return { n1Role: N1_DES_ROLES[role] };
     if (ROLES_SALARIES.includes(role)) return { n1Role: ROLE_N1_DIRECTION };
     throw new ConflictException(
-      'Le circuit de validation (N+1) de ton rôle n’est pas encore défini par la direction : vois avec la RH.',
+      'Le circuit de validation (N+1) de votre rôle n’est pas encore défini par la direction : voyez avec la RH.',
     );
   }
 
@@ -159,13 +202,24 @@ export class DemandesService {
     return new Set(avec.map((d) => d.id));
   }
 
+  // Avec la règle d'acquisition (légende), les jours comptés et la date à
+  // partir de laquelle un congé payé est posable — tout vient du serveur.
   private async soldeDe(dossier: {
     societeId: string;
     dateEntree: string | null;
+    finEssai: string | null;
     absences: Parameters<typeof soldeConges>[1];
   }) {
-    const plafond = await this.reglages.regle<number>(dossier.societeId, 'plafond_report_conges');
-    return soldeConges(dossier.dateEntree, dossier.absences, todayIso(), plafond);
+    const { regles } = await this.contexteConges(dossier.societeId);
+    const aujourdhui = todayIso();
+    const decompte = valeurAu(regles.decompte, aujourdhui);
+    return {
+      ...soldeConges(dossier.dateEntree, dossier.absences, aujourdhui, regles),
+      regle: legendeAcquisition(regles, aujourdhui),
+      regleAVenir: prochainTaux(regles, aujourdhui),
+      decompte: { code: decompte, libelle: LIBELLES_DECOMPTE[decompte].long },
+      posable: posable(regles, dossier, aujourdhui),
+    };
   }
 
   async deposerAbsence(a: Acteur, dto: DeposerAbsenceDto) {
@@ -175,8 +229,11 @@ export class DemandesService {
     if (dto.type !== 'conge_paye' && !dto.commentaire?.trim()) {
       throw new BadRequestException('Le motif est requis pour une absence autre qu’un congé payé.');
     }
-    const jours = joursOuvrables(dto.dateDebut, dto.dateFin, await this.feries(dossier.societeId));
-    if (jours === 0) throw new BadRequestException('Aucun jour ouvrable sur cette période.');
+    // Délai de pose : seul le congé payé est concerné (une maladie, une
+    // permission exceptionnelle ne sont jamais bloquées).
+    const { jours, decompte } = await this.periodeConge(dossier, dto.type, dto.dateDebut, dto.dateFin, (p) =>
+      messagePose(p, dossier.finEssai),
+    );
     const n1 = this.n1Pour(a.role, collab);
     const suppleantId = await this.suppleantValide(a, dto.suppleantId);
     const d = await this.prisma.demandeAbsence.create({
@@ -186,6 +243,7 @@ export class DemandesService {
         dateDebut: dto.dateDebut,
         dateFin: dto.dateFin,
         jours,
+        decompte,
         commentaire: dto.commentaire ?? '',
         justificatifNom: dto.justificatif?.nom ?? null,
         justificatifCle: dto.justificatif?.url ?? null,
@@ -259,12 +317,17 @@ export class DemandesService {
     // CETTE période (règle : chaque livrable dû pendant l'absence est traité).
     const debut = d.datesProposeesDebut!;
     const fin = d.datesProposeesFin!;
+    // La fin d'essai a pu changer depuis la proposition : délai revérifié.
+    const { jours, decompte } = await this.periodeConge(dossier, d.type, debut, fin, (p) =>
+      messagePoseAutresDates(p, dossier.finEssai),
+    );
     const maj = await this.prisma.demandeAbsence.update({
       where: { id },
       data: {
         dateDebut: debut,
         dateFin: fin,
-        jours: joursOuvrables(debut, fin, await this.feries(dossier.societeId)),
+        jours,
+        decompte,
         statut: 'attente_n1',
         decisionN1: null,
       },
@@ -396,7 +459,15 @@ export class DemandesService {
     const d = await this.absence(id);
     const salarie = await this.prisma.dossierPersonnel.findUnique({
       where: { id: d.dossierId },
-      select: { prenom: true, nom: true, poste: true, societeId: true, dateEntree: true, absences: true },
+      select: {
+        prenom: true,
+        nom: true,
+        poste: true,
+        societeId: true,
+        dateEntree: true,
+        finEssai: true,
+        absences: true,
+      },
     });
     if (!(await this.estN1(a, d))) throw new ForbiddenException("Vous n'êtes pas le N+1 de cette demande.");
     // Le solde du demandeur, comme il le voit dans Mon espace (demande en cours
@@ -470,6 +541,13 @@ export class DemandesService {
       if (!dto.dateDebut || !dto.dateFin || dto.dateFin < dto.dateDebut) {
         throw new BadRequestException('Proposez une période valide.');
       }
+      // Délai de pose et jours décomptés vérifiés dès la proposition : le
+      // salarié ne doit pas recevoir des dates qu'il ne pourrait pas accepter.
+      const salarie = await this.prisma.dossierPersonnel.findUniqueOrThrow({
+        where: { id: d.dossierId },
+        select: { prenom: true, societeId: true, dateEntree: true, finEssai: true },
+      });
+      await this.periodeConge(salarie, d.type, dto.dateDebut, dto.dateFin, (p) => messagePoseN1(p, salarie.prenom));
       const proposee = await this.prisma.demandeAbsence.update({
         where: { id },
         data: {

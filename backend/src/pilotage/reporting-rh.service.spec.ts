@@ -1,4 +1,5 @@
 import { PrismaService } from '../prisma/prisma.service';
+import { reglesConges, type ReglesConges } from '../rh/regles-conges';
 import { ReportingRhService } from './reporting-rh.service';
 
 // Salaire validé en vigueur depuis toujours (reprise) ; `salaires: []` = non renseigné.
@@ -27,6 +28,8 @@ function svc(o: {
   rappels?: unknown[];
   attestations?: unknown[];
   precedent?: unknown;
+  regles?: ReglesConges; // règles de congés de S1 (défaut : aucune version)
+  feries?: string[];
 }) {
   const prisma = {
     dossierPersonnel: { findMany: jest.fn().mockResolvedValue(o.dossiers) },
@@ -46,7 +49,10 @@ function svc(o: {
     rappelEnvoye: { findMany: jest.fn().mockResolvedValue(o.rappels ?? []) },
     reportingMensuel: { findUnique: jest.fn().mockResolvedValue(o.precedent ?? null) },
   } as unknown as PrismaService;
-  const reglages = { joursFeries: jest.fn().mockResolvedValue(new Map([['S1', new Set<string>()]])) };
+  const reglages = {
+    joursFeries: jest.fn().mockResolvedValue(new Map([['S1', new Set<string>(o.feries ?? [])]])),
+    reglesConges: jest.fn().mockResolvedValue(new Map(o.regles ? [['S1', o.regles]] : [])),
+  };
   const temps = { feuilles: jest.fn().mockResolvedValue({ feuilles: o.feuilles ?? [] }) };
   const alertes = {
     alertes: jest
@@ -119,5 +125,40 @@ describe('ReportingRhService (reporting RH prérempli, revue RH 20/10/2026)', ()
       ],
     }).contenu('S1', '2026-09');
     expect(r.find((x) => x.libelle === 'Masse salariale brute')?.montant).toBe(600_000);
+  });
+});
+
+// Jours d'absence du reporting (10/12/2026) : chaque jour compté selon le
+// type de jours en vigueur CE jour-là (Réglages › Congés payés), comme au
+// dépôt de la demande — et non selon un mode figé pour toute l'absence.
+describe('ReportingRhService · absences et passage aux jours ouvrés', () => {
+  // Du lundi 09/11 au samedi 21/11/2026 : deux semaines complètes, dimanche 15 compris.
+  const CONGE = [{ type: 'conge_paye', dateDebut: '2026-11-09', dateFin: '2026-11-21' }];
+  const absences = async (o: { regles?: ReglesConges; feries?: string[] } = {}) =>
+    valeur(await svc({ dossiers: [dossier('Malick')], absences: CONGE, ...o }).contenu('S1', '2026-11'), 'Absences');
+  const passageAuxOuvres = (effetLe: string | null) =>
+    reglesConges([{ cle: 'decompte_conges', effetLe, valeur: 'ouvres' }]);
+
+  it('compte chaque jour selon le type de jours en vigueur ce jour-là (6 ouvrables puis 5 ouvrés)', async () => {
+    // Passage aux jours ouvrés le lundi 16/11 : 9 → 14 (lundi → samedi) = 6, 16 → 21 (lundi → vendredi) = 5.
+    expect(await absences({ regles: passageAuxOuvres('2026-11-16') })).toBe('Congés payés 11 j · 1 demande refusée');
+  });
+
+  it('sans réglage, compte en jours ouvrables (12 j), comme avant', async () => {
+    expect(await absences()).toBe('Congés payés 12 j · 1 demande refusée');
+  });
+
+  it('en jours ouvrés depuis l’origine, ne compte aucun samedi (10 j)', async () => {
+    expect(await absences({ regles: passageAuxOuvres(null) })).toBe('Congés payés 10 j · 1 demande refusée');
+  });
+
+  it('un passage aux jours ouvrés après l’absence ne change rien', async () => {
+    expect(await absences({ regles: passageAuxOuvres('2026-12-01') })).toBe('Congés payés 12 j · 1 demande refusée');
+  });
+
+  it('un jour férié de la période en jours ouvrés n’est pas décompté', async () => {
+    expect(await absences({ regles: passageAuxOuvres('2026-11-16'), feries: ['2026-11-18'] })).toBe(
+      'Congés payés 10 j · 1 demande refusée',
+    );
   });
 });

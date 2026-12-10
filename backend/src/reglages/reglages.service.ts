@@ -15,10 +15,16 @@ import {
   libelleVersion,
   type RetraitLigne,
 } from './gabarit';
-import { type DefinitionReglage, GABARITS_PAR_SOCIETE, normaliser, OBJECTIFS, REGLES } from './definitions';
-import { formatDate, formatNumber, ROLE_CEO } from '@hub/domain';
+import { CONGES, type DefinitionReglage, GABARITS_PAR_SOCIETE, normaliser, OBJECTIFS, REGLES } from './definitions';
+import { reglesConges, type ReglesConges, versionAu } from '../rh/regles-conges';
+import { formatDate, formatNumber, ROLE_CEO, ROLE_HR, todayIso } from '@hub/domain';
 
 type Section = 'regles' | 'objectifs';
+const CLES_REGLES_CONGES = CONGES.map((d) => d.cle);
+
+// Date d'effet déjà atteinte : les soldes de l'année sont recalculés.
+const retroactif = (effetLe: string, aujourdhui: string) =>
+  effetLe <= aujourdhui ? " (rétroactif : soldes de l'année recalculés)" : '';
 const DEFINITIONS: Record<Section, DefinitionReglage[]> = { regles: REGLES, objectifs: OBJECTIFS };
 
 // Rendu lisible d'une valeur pour le journal.
@@ -27,12 +33,15 @@ function afficher(def: DefinitionReglage, v: unknown): string {
   const t = def.valeur;
   if (t.type === 'parts') return t.cles.map((k) => (v as Record<string, number>)[k]).join(' / ') + ' %';
   if (t.type === 'heures') return t.cles.map((k) => `${k} ${(v as Record<string, number>)[k]} h`).join(' · ');
-  if (t.type === 'choix') return t.options.find((o) => o.valeur === v)?.libelle ?? String(v);
+  if (t.type === 'choix') {
+    const o = t.options.find((x) => x.valeur === v);
+    return o ? (o.enService ?? o.libelle.replace(' (défaut)', '')) : String(v);
+  }
   if (t.type === 'dates')
     return (v as string[]).length ? (v as string[]).map((jour) => formatDate(jour)).join(', ') : 'aucun';
   if (t.type === 'zone') return `${(v as { de: number }).de} à ${(v as { a: number }).a} %`;
   if (t.type === 'pourcentage') return `${v} %`;
-  if (t.type === 'entier' && t.unite) return `${formatNumber(Number(v))} ${t.unite}`;
+  if ((t.type === 'entier' || t.type === 'decimal') && t.unite) return `${formatNumber(Number(v))} ${t.unite}`;
   return String(v);
 }
 
@@ -46,12 +55,14 @@ export class ReglagesService {
     private bus: NotificationsBus, // signal temps réel des notifications au CEO
   ) {}
 
+  // `disponible` : la société a un gabarit et toutes les règles (Grey
+  // Concrete). Sans gabarit, seules les règles RH communes à toutes les
+  // sociétés (jours fériés, congés payés) sont réglables (10/12/2026).
   async lire(societeId: string) {
     const gabarits = await this.gabaritsDe(societeId);
-    if (!gabarits) return { disponible: false as const };
-    const [versions, valeurs, modifications] = await Promise.all([
-      Promise.all(gabarits.map((g) => this.versionEnService(societeId, g.code, g.contenu))),
+    const [valeurs, conges, modifications] = await Promise.all([
       this.valeurs(societeId),
+      this.congesEnService(societeId),
       this.prisma.journalReglage.count({ where: { societeId } }),
     ]);
     const vue = (d: DefinitionReglage) => ({
@@ -63,6 +74,15 @@ export class ReglagesService {
       propose: d.propose ?? null,
       enService: valeurs.has(d.cle) ? valeurs.get(d.cle) : d.defaut,
     });
+    if (!gabarits) {
+      return {
+        disponible: false as const,
+        regles: REGLES.filter((d) => d.toutesSocietes).map(vue),
+        conges,
+        modifications,
+      };
+    }
+    const versions = await Promise.all(gabarits.map((g) => this.versionEnService(societeId, g.code, g.contenu)));
     return {
       disponible: true as const,
       gabarits: versions.map((v) => ({
@@ -77,8 +97,45 @@ export class ReglagesService {
       })),
       regles: REGLES.map(vue),
       objectifs: OBJECTIFS.map(vue),
+      conges,
       modifications,
     };
+  }
+
+  // Bloc « Congés payés » : valeur en vigueur aujourd'hui (et depuis quand),
+  // valeurs programmées, et toutes les versions actives (`versions`, avec
+  // `defaut`) : l'écran en déduit la valeur en vigueur à la date d'effet
+  // choisie, comme le serveur à l'enregistrement (majConges).
+  private async congesEnService(societeId: string) {
+    const versions = await this.prisma.versionReglage.findMany({
+      where: { societeId, cle: { in: CLES_REGLES_CONGES }, annuleLe: null },
+      // PostgreSQL range les NULL en dernier : « depuis l'origine » d'abord.
+      orderBy: { effetLe: { sort: 'asc', nulls: 'first' } },
+      select: { id: true, cle: true, valeur: true, effetLe: true, motif: true },
+    });
+    const aujourdhui = todayIso();
+    return CONGES.map((d) => {
+      const siennes = versions.filter((v) => v.cle === d.cle);
+      const enVigueur = versionAu(siennes, aujourdhui);
+      return {
+        cle: d.cle,
+        libelle: d.libelle,
+        valeur: d.valeur,
+        aide: d.aide,
+        appliquee: d.appliquee,
+        source: d.source ?? null,
+        alerteSous: d.alerteSous ?? null,
+        enService: enVigueur ? enVigueur.valeur : d.defaut,
+        // Date d'effet de la valeur en service ; null = depuis l'origine.
+        depuisLe: enVigueur?.effetLe ?? null,
+        defaut: d.defaut,
+        // effetLe null = depuis l'origine ; ordre chronologique.
+        versions: siennes.map((v) => ({ id: v.id, valeur: v.valeur, effetLe: v.effetLe })),
+        programmees: siennes
+          .filter((v) => v.effetLe !== null && v.effetLe > aujourdhui)
+          .map((v) => ({ id: v.id, valeur: v.valeur, effetLe: v.effetLe!, motif: v.motif })),
+      };
+    });
   }
 
   async journal(societeId: string) {
@@ -86,7 +143,16 @@ export class ReglagesService {
       where: { societeId },
       orderBy: { createdAt: 'desc' },
       take: 500,
-      select: { id: true, lot: true, section: true, libelle: true, motif: true, parId: true, createdAt: true },
+      select: {
+        id: true,
+        lot: true,
+        section: true,
+        libelle: true,
+        motif: true,
+        parId: true,
+        effetLe: true,
+        createdAt: true,
+      },
     });
     // parId est un audit sans FK : nom résolu à la lecture (compte supprimé → null).
     const ids = [...new Set(lignes.flatMap((l) => (l.parId ? [l.parId] : [])))];
@@ -190,13 +256,15 @@ export class ReglagesService {
     section: Section,
     corps: { motif: string; valeurs: Record<string, unknown> },
   ) {
-    if (!(await this.gabaritsDe(societeId))) throw new NotFoundException('Réglages non définis pour cette société.');
+    // Sans gabarit, seules les règles communes à toutes les sociétés.
+    const complets = !!(await this.gabaritsDe(societeId));
     const defs = DEFINITIONS[section];
     const actuelles = await this.valeurs(societeId);
     const changements: { def: DefinitionReglage; avant: unknown; apres: unknown }[] = [];
     for (const [cle, brute] of Object.entries(corps.valeurs)) {
       const def = defs.find((d) => d.cle === cle);
       if (!def) throw new BadRequestException(`Réglage inconnu : ${cle}.`);
+      if (!complets && !def.toutesSocietes) throw new NotFoundException('Réglages non définis pour cette société.');
       let apres: unknown;
       try {
         apres = normaliser(def, brute);
@@ -264,7 +332,189 @@ export class ReglagesService {
     return this.lire(societeId);
   }
 
+  // Congés payés (10/12/2026) : chaque valeur enregistrée devient une version
+  // datée — jamais de réécriture. Date d'effet : le 1er d'un mois, du 1er
+  // janvier de l'année en cours (les années closes sont figées) à la fin de
+  // l'année + 2. Une valeur déjà présente à cette date est REMPLACÉE
+  // (l'ancienne marquée annulée, tracée) : une erreur se corrige tant que
+  // l'année n'est pas close (revues du 10/12/2026).
+  async majConges(
+    societeId: string,
+    userId: string,
+    corps: { motif: string; effetLe: string; valeurs: Record<string, unknown> },
+  ) {
+    const { effetLe } = corps;
+    const aujourdhui = todayIso();
+    const annee = Number(aujourdhui.slice(0, 4));
+    if (!/^\d{4}-\d{2}-01$/.test(effetLe) || Number.isNaN(Date.parse(`${effetLe}T00:00:00Z`))) {
+      throw new BadRequestException("Date d'effet : le 1er d'un mois est attendu.");
+    }
+    if (effetLe < `${annee}-01-01`) {
+      throw new BadRequestException(
+        `Date d'effet : au plus tôt le 01/01/${annee}. Les années closes ne se réécrivent pas.`,
+      );
+    }
+    if (effetLe > `${annee + 2}-12-01`) {
+      throw new BadRequestException(`Date d'effet : au plus tard le 01/12/${annee + 2}.`);
+    }
+    const versions = await this.prisma.versionReglage.findMany({
+      where: { societeId, cle: { in: CLES_REGLES_CONGES }, annuleLe: null },
+      select: { id: true, cle: true, valeur: true, effetLe: true },
+    });
+    const changements: { def: DefinitionReglage; avant: unknown; apres: unknown; remplace: string | null }[] = [];
+    for (const [cle, brute] of Object.entries(corps.valeurs)) {
+      const def = CONGES.find((d) => d.cle === cle);
+      if (!def) throw new BadRequestException(`Réglage inconnu : ${cle}.`);
+      let apres: unknown;
+      try {
+        apres = normaliser(def, brute);
+      } catch (e) {
+        throw new BadRequestException(e instanceof Error ? e.message : 'Valeur invalide.');
+      }
+      const siennes = versions.filter((v) => v.cle === cle);
+      const avant = versionAu(siennes, effetLe)?.valeur ?? def.defaut;
+      if (JSON.stringify(avant) === JSON.stringify(apres)) continue;
+      const remplace = siennes.find((v) => v.effetLe === effetLe)?.id ?? null;
+      changements.push({ def, avant, apres, remplace });
+    }
+    if (!changements.length) throw new BadRequestException('Aucune modification à enregistrer.');
+
+    const lot = randomUUID();
+    const motif = corps.motif.trim();
+    const libelle = (c: (typeof changements)[number]) =>
+      `${c.def.libelle} : ${c.remplace ? 'correction, ' : ''}passe de ${afficher(c.def, c.avant)} à ${afficher(c.def, c.apres)} à compter du ${formatDate(effetLe)}${retroactif(effetLe, aujourdhui)}`;
+    const remplacees = changements.flatMap((c) => (c.remplace ? [c.remplace] : []));
+    try {
+      await this.prisma.$transaction([
+        // D'abord les valeurs remplacées (l'index unique partiel ne tient
+        // compte que des versions non annulées).
+        ...remplacees.map((id) =>
+          this.prisma.versionReglage.update({
+            where: { id, annuleLe: null },
+            data: { annuleLe: new Date(), annuleParId: userId },
+          }),
+        ),
+        this.prisma.versionReglage.createMany({
+          data: changements.map((c) => ({
+            societeId,
+            cle: c.def.cle,
+            valeur: c.apres as Prisma.InputJsonValue,
+            effetLe,
+            motif,
+            creeParId: userId,
+          })),
+        }),
+        this.prisma.journalReglage.createMany({
+          data: changements.map((c) => ({
+            societeId,
+            lot,
+            section: 'conges',
+            cle: c.def.cle,
+            libelle: libelle(c),
+            avant: c.avant as Prisma.InputJsonValue,
+            apres: c.apres as Prisma.InputJsonValue,
+            effetLe,
+            motif,
+            parId: userId,
+          })),
+        }),
+      ]);
+    } catch (e) {
+      // Index unique partiel, ou valeur remplacée annulée entre-temps.
+      if (e instanceof Prisma.PrismaClientKnownRequestError && (e.code === 'P2002' || e.code === 'P2025')) {
+        throw new ConflictException('Les congés payés ont été modifiés entre-temps : recharge la page.');
+      }
+      throw e;
+    }
+    await this.prevenirConges(societeId, userId, changements.map(libelle), motif);
+    return this.lire(societeId);
+  }
+
+  // Valeur datée annulée (marquée, jamais effacée), programmée ou déjà en
+  // vigueur dans l'année en cours ; la valeur précédente s'applique de
+  // nouveau. Ni une année close, ni la valeur « depuis l'origine ».
+  async annulerConges(societeId: string, userId: string, id: string, motif: string) {
+    const v = await this.prisma.versionReglage.findFirst({
+      where: { id, societeId, cle: { in: CLES_REGLES_CONGES }, annuleLe: null },
+    });
+    if (!v) throw new NotFoundException('Valeur introuvable.');
+    const aujourdhui = todayIso();
+    if (!v.effetLe || v.effetLe < `${aujourdhui.slice(0, 4)}-01-01`) {
+      throw new ConflictException(
+        "Cette valeur s'applique à une année close : programme une nouvelle valeur à la place.",
+      );
+    }
+    const def = CONGES.find((d) => d.cle === v.cle)!;
+    const texte = `${def.libelle} : ${afficher(def, v.valeur)} à compter du ${formatDate(v.effetLe)}, annulé${retroactif(v.effetLe, aujourdhui)}`;
+    try {
+      await this.prisma.$transaction([
+        this.prisma.versionReglage.update({
+          where: { id, annuleLe: null },
+          data: { annuleLe: new Date(), annuleParId: userId },
+        }),
+        this.prisma.journalReglage.create({
+          data: {
+            societeId,
+            lot: randomUUID(),
+            section: 'conges',
+            cle: v.cle,
+            libelle: texte,
+            avant: v.valeur as Prisma.InputJsonValue,
+            apres: Prisma.JsonNull,
+            effetLe: v.effetLe,
+            motif: motif.trim(),
+            parId: userId,
+          },
+        }),
+      ]);
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2025') {
+        throw new ConflictException('Valeur déjà annulée entre-temps : recharge la page.');
+      }
+      throw e;
+    }
+    await this.prevenirConges(societeId, userId, [texte], motif.trim());
+    return this.lire(societeId);
+  }
+
+  // Règle de congés changée : la RH et le CEO de la société sont prévenus
+  // (cadrage du 10/12/2026), pas l'auteur lui-même — une notification par
+  // enregistrement, qui liste les changements.
+  private async prevenirConges(societeId: string, userId: string, changements: string[], motif: string) {
+    const titulaires = await this.prisma.utilisateurSocieteRole.findMany({
+      where: {
+        societeId,
+        role: { nom: { in: [ROLE_HR, ROLE_CEO] }, supprimeLe: null, OR: [{ societeId }, { societeId: null }] },
+        utilisateur: { actif: true },
+      },
+      select: { utilisateurId: true },
+    });
+    const destinataires = [...new Set(titulaires.map((x) => x.utilisateurId))].filter((id) => id !== userId);
+    if (!destinataires.length) return;
+    const titre = `Congés payés modifiés dans Réglages · ${changements.join(' ; ')} · motif : ${motif}`;
+    await this.prisma.notification.createMany({
+      data: destinataires.map((destinataireId) => ({
+        societeId,
+        destinataireId,
+        type: 'reglage_conges_modifie' as const,
+        titre,
+        parId: userId,
+      })),
+    });
+    this.bus.signal(societeId, destinataires);
+  }
+
   // --- Lecture par les autres modules --------------------------------------------
+  // Règles de congés payés par société (versions non annulées).
+  async reglesConges(societeIds: string[]): Promise<Map<string, ReglesConges>> {
+    const ids = [...new Set(societeIds)];
+    const versions = await this.prisma.versionReglage.findMany({
+      where: { societeId: { in: ids }, cle: { in: CLES_REGLES_CONGES }, annuleLe: null },
+      select: { societeId: true, cle: true, effetLe: true, valeur: true },
+    });
+    return new Map(ids.map((id) => [id, reglesConges(versions.filter((v) => v.societeId === id))]));
+  }
+
   // Jours fériés en service par société (vide si la société n'en a pas).
   async joursFeries(societeIds: string[]): Promise<Map<string, Set<string>>> {
     const lignes = await this.prisma.reglageSociete.findMany({

@@ -78,6 +78,7 @@ model Societe {
   dossiersPersonnel DossierPersonnel[]
   gabaritVersions   GabaritVersion[]
   reglages          ReglageSociete[]
+  versionsReglages  VersionReglage[]
   journalReglages   JournalReglage[]
   interventionsHub  InterventionHub[]
   modulesDesactives ModuleDesactive[]
@@ -295,6 +296,7 @@ enum NotificationType {
   coordonnees_apporteur_modifiees // au CFO et au CEO : coordonnées de paiement d'un apporteur changées
   // Revue Dir. GC (lot 4, 21/10/2026)
   reglage_gouvernance_modifie // au CEO : un seuil de gouvernance changé dans Réglages
+  reglage_conges_modifie // à la RH et au CEO : une règle de congés payés changée dans Réglages (10/12/2026)
   droits_modifies // au CEO : une case de la matrice des droits changée (revue CIO)
   connexion_secours // au CEO et au CIO : connexion d'un compte technique de secours
   delegation_ceo // au délégataire (et au CIO) : délégation du CEO accordée ou révoquée
@@ -2214,8 +2216,8 @@ model PieceDossierPersonnel {
 
 // --- RH · Demandes (lot 2, sept. 2026) ----------------------------------------
 // HYPOTHÈSES DE TRAVAIL (conception d'origine, non confirmées par un vrai RH) :
-// circuit N+1 → validation RH ; solde 2 jours ouvrables/mois (dimanches exclus,
-// fériés pas encore déduits) ; remboursements sans AUCUNE donnée médicale.
+// circuit N+1 → validation RH ; solde et décompte selon les règles de congés
+// des Réglages (versionnées, 10/12/2026) ; remboursements sans AUCUNE donnée médicale.
 enum TypeAbsence {
   conge_paye
   maladie
@@ -2239,6 +2241,12 @@ enum DecisionN1 {
   refuser
 }
 
+// Jours comptés dans un congé (Réglages · Congés payés, 10/12/2026).
+enum ModeDecompteConges {
+  ouvrables // lundi → samedi
+  ouvres // lundi → vendredi
+}
+
 enum MotifRefusAbsence {
   periode_critique
   effectif_insuffisant
@@ -2252,7 +2260,10 @@ model DemandeAbsence {
   type                TypeAbsence
   dateDebut           String             @map("date_debut") // AAAA-MM-JJ
   dateFin             String             @map("date_fin")
-  jours               Int // jours ouvrables (lundi → samedi)
+  jours               Int // jours décomptés, selon `decompte`
+  // Jours comptés en vigueur au premier jour du congé, figé au dépôt : les
+  // demandes d'avant le réglage restent « ouvrables » (10/12/2026).
+  decompte            ModeDecompteConges @default(ouvrables)
   commentaire         String             @default("")
   justificatifNom     String?            @map("justificatif_nom")
   justificatifCle     String?            @map("justificatif_cle") // data URI
@@ -2766,6 +2777,32 @@ model ReglageSociete {
   @@map("reglages_societe")
 }
 
+// Règles versionnées (congés payés, 10/12/2026) : chaque valeur a sa date
+// d'effet, pour qu'un changement ne réécrive pas les soldes passés. La valeur
+// en vigueur à une date = la version non annulée de date d'effet la plus
+// récente ≤ cette date (null = depuis l'origine), sinon la valeur par défaut.
+// Jamais modifiée ni supprimée : une version est annulée ou remplacée (traces).
+// Index unique partiel posé à la main (migration 20261210120000, Prisma ne le
+// connaît pas) : une seule version NON ANNULÉE par (société, clé, date
+// d'effet), « depuis l'origine » comprise — versions_reglage_active_unique.
+model VersionReglage {
+  id          String    @id @default(uuid())
+  societeId   String    @map("societe_id")
+  cle         String
+  valeur      Json
+  effetLe     String?   @map("effet_le") // AAAA-MM-JJ, un 1er du mois ; null = depuis l'origine
+  motif       String
+  creeParId   String?   @map("cree_par_id") // audit, pas de FK
+  createdAt   DateTime  @default(now()) @map("created_at")
+  annuleLe    DateTime? @map("annule_le")
+  annuleParId String?   @map("annule_par_id")
+
+  societe Societe @relation(fields: [societeId], references: [id], onDelete: Cascade)
+
+  @@index([societeId, cle])
+  @@map("versions_reglage")
+}
+
 // Journal des réglages (ISO 9001 §7.5.3) : une ligne par valeur modifiée ;
 // les lignes d'un même enregistrement partagent `lot` et le motif. Jamais
 // modifié ni supprimé. Alimente aussi le registre des décisions (Pilotage).
@@ -2773,13 +2810,16 @@ model JournalReglage {
   id           String   @id @default(uuid())
   societeId    String   @map("societe_id")
   lot          String
-  section      String // gabarit | regles | objectifs
+  section      String // gabarit | regles | objectifs | conges
   cle          String
   libelle      String // pré-rendu : « Livrables · Esquisses — temps : 40 h → 32 h »
   avant        Json?
   apres        Json?
   motif        String
   parId        String?  @map("par_id") // audit, pas de FK
+  // Règle versionnée (congés payés) : date d'application de la nouvelle
+  // valeur, AAAA-MM-JJ ; null = depuis l'origine ou réglage non versionné.
+  effetLe      String?  @map("effet_le")
   createdAt    DateTime @default(now()) @map("created_at")
   // Ordre réel de l'événement dans le journal d'audit, posé par la base
   // (séquence commune, migration 20261026090000_ordre_journal).
