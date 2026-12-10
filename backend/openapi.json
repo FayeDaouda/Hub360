@@ -13039,6 +13039,27 @@
           }
         }
       },
+      "ValeurListeAttendueDto": {
+        "type": "object",
+        "properties": {
+          "cle": {
+            "type": "string",
+            "pattern": "^[a-z0-9_]{1,40}$"
+          },
+          "libelle": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "archivee": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "cle",
+          "libelle",
+          "archivee"
+        ]
+      },
       "ValeurListeSaisieDto": {
         "type": "object",
         "properties": {
@@ -13067,8 +13088,15 @@
             "minLength": 3,
             "maxLength": 500
           },
+          "attendu": {
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ValeurListeAttendueDto"
+            }
+          },
           "valeurs": {
-            "maxItems": 30,
+            "maxItems": 100,
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ValeurListeSaisieDto"
@@ -13077,6 +13105,7 @@
         },
         "required": [
           "motif",
+          "attendu",
           "valeurs"
         ]
       },

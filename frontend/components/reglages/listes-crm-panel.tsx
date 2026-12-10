@@ -51,8 +51,10 @@ export function compterModifications(serveur: ListesCrm, liste: ListeCrm, lignes
 // 10/12/2026) : les valeurs proposées sur la fiche d'un dossier. Réservé au
 // CIO et à l'Administrateur HUB ; chaque enregistrement exige un motif et
 // entre au journal des réglages.
-export function ListesCrmPanel({ slug }: { slug: string }) {
+export function ListesCrmPanel({ slug, onModifie }: { slug: string; onModifie?: () => void }) {
   const [serveur, setServeur] = useState<ListesCrm | null>(null);
+  // Liste changée entre-temps par quelqu'un d'autre (409) : à recharger.
+  const [perimee, setPerimee] = useState<ListeCrm | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
   const [liste, setListe] = useState<ListeCrm>('standing');
   const [brouillons, setBrouillons] = useState<Partial<Record<ListeCrm, Ligne[]>>>({});
@@ -90,6 +92,15 @@ export function ListesCrmPanel({ slug }: { slug: string }) {
       [copie[i], copie[i + sens]] = [copie[i + sens], copie[i]];
       return copie;
     });
+
+  async function recharger() {
+    const frais = await getListesCrmReglages(slug);
+    setServeur(frais);
+    // Le brouillon portait sur l'ancienne liste : l'enregistrer tel quel
+    // écraserait le travail de l'autre.
+    setBrouillons((b) => ({ ...b, [liste]: undefined }));
+    setPerimee(null);
+  }
 
   function ajouter() {
     const libelle = nouvelle.trim();
@@ -212,16 +223,34 @@ export function ListesCrmPanel({ slug }: { slug: string }) {
         </button>
       </div>
 
+      {perimee === liste && (
+        <p className="dmd-note">
+          <button type="button" className="btn-ghost btn-ghost--sm" onClick={() => void recharger()}>
+            Recharger la liste
+          </button>{' '}
+          Tes modifications en cours sur cette liste seront perdues.
+        </p>
+      )}
+
       <BarreMotif
+        key={liste}
         nombre={nombre}
         onAnnuler={() => setBrouillons((b) => ({ ...b, [liste]: undefined }))}
         onEnregistrer={async (motif) => {
-          const maj = await majListeCrm(slug, liste, {
-            motif,
-            valeurs: lignes.map(({ cle, libelle, archivee }) => ({ ...(cle && { cle }), libelle, archivee })),
-          });
+          let maj: ListesCrm;
+          try {
+            maj = await majListeCrm(slug, liste, {
+              motif,
+              attendu: serveur[liste].map(({ cle, libelle, archivee }) => ({ cle, libelle, archivee })),
+              valeurs: lignes.map(({ cle, libelle, archivee }) => ({ ...(cle && { cle }), libelle, archivee })),
+            });
+          } catch (e) {
+            if (e instanceof ApiError && e.status === 409) setPerimee(liste);
+            throw e;
+          }
           setServeur(maj);
           setBrouillons((b) => ({ ...b, [liste]: undefined }));
+          onModifie?.();
         }}
       />
     </section>

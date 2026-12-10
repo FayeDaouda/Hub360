@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
@@ -20,10 +20,27 @@ export class ValeurListeSaisieDto {
   @IsBoolean() archivee!: boolean;
 }
 
+// La liste telle que l'écran l'a chargée, dans l'ordre : le serveur refuse
+// (409) si elle a changé depuis.
+export class ValeurListeAttendueDto {
+  @IsString() @Matches(/^[a-z0-9_]{1,40}$/) cle!: string;
+  @IsString() @MaxLength(80) libelle!: string;
+  @IsBoolean() archivee!: boolean;
+}
+
 export class MajListeCrmDto {
-  @IsString() @MinLength(3, { message: 'Motif obligatoire.' }) @MaxLength(500) motif!: string;
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MinLength(3, { message: 'Motif obligatoire.' })
+  @MaxLength(500)
+  motif!: string;
   @IsArray()
-  @ArrayMaxSize(30)
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => ValeurListeAttendueDto)
+  attendu!: ValeurListeAttendueDto[];
+  @IsArray()
+  @ArrayMaxSize(100)
   @ValidateNested({ each: true })
   @Type(() => ValeurListeSaisieDto)
   valeurs!: ValeurListeSaisieDto[];

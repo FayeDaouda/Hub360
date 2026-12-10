@@ -12,24 +12,55 @@ import type { ListeCrm } from '@prisma/client';
 //    est tirée de son libellé (minuscules sans accents, « _ »), unique ;
 //  - libellés uniques dans la liste (casse et accents ignorés), 40 caractères
 //    au plus ;
+//  - pas de caractère invisible ou de contrôle (doublons trompeurs, sens
+//    d'écriture inversé dans le registre) ;
 //  - au moins une valeur active : la fiche exige standing et gamme ;
-//  - une nouvelle valeur ne se crée pas archivée.
+//    30 actives au plus, 100 en tout (les archivées restent) ;
+//  - une nouvelle valeur ne se crée pas archivée ;
+//  - l'écran envoie aussi la liste telle qu'il l'a chargée : si elle a
+//    changé depuis, refus (409) plutôt que d'écraser le travail d'un autre.
 
 export const LIBELLE_LISTE: Record<ListeCrm, string> = { standing: 'Standing', gamme: 'Gamme' };
 export const LIBELLE_MAX = 40;
-export const VALEURS_MAX = 30;
+export const ACTIVES_MAX = 30;
+export const VALEURS_MAX = 100;
 
 export type ValeurExistante = { cle: string; libelle: string; ordre: number; archivee: boolean };
 export type ValeurSaisie = { cle?: string; libelle: string; archivee: boolean };
+export type ValeurAttendue = { cle: string; libelle: string; archivee: boolean };
 export type ValeurPlanifiee = ValeurExistante & { nouvelle: boolean; modifiee: boolean };
 export type LigneJournal = { cle: string; libelle: string; avant: unknown; apres: unknown };
 
 export class ErreurListe extends Error {}
+// La liste a changé depuis que l'écran l'a chargée (409).
+export class ConflitListe extends Error {}
+
+// Ordre en base : `ordre`, puis la clé, comparée octet par octet comme le
+// tri de PostgreSQL en collation C (pas de localeCompare).
+export function trierValeurs<T extends { cle: string; ordre: number }>(valeurs: T[]): T[] {
+  return [...valeurs].sort((a, b) => a.ordre - b.ordre || (a.cle < b.cle ? -1 : a.cle > b.cle ? 1 : 0));
+}
+
+const empreinte = (vs: { cle: string; libelle: string; archivee: boolean }[]) =>
+  JSON.stringify(vs.map((v) => [v.cle, v.libelle, v.archivee]));
+
+// L'écran a-t-il travaillé sur la liste telle qu'elle est en base ?
+export function verifierAttendu(liste: ListeCrm, actuelles: ValeurExistante[], attendu: ValeurAttendue[]): void {
+  if (empreinte(trierValeurs(actuelles)) !== empreinte(attendu)) {
+    throw new ConflitListe(
+      `La liste ${LIBELLE_LISTE[liste]} a été modifiée entre-temps par quelqu’un d’autre : recharge-la avant d’enregistrer.`,
+    );
+  }
+}
+
+// Caractères de contrôle ou de mise en forme (espaces sans chasse, marques
+// de sens d'écriture…), invisibles à l'écran.
+const INVISIBLE = /[\p{Cc}\p{Cf}]/u;
 
 const comparable = (s: string) => stripAccents(s).toLowerCase();
 
 export function normaliserLibelle(brut: string): string {
-  return brut.trim().replace(/\s+/g, ' ');
+  return brut.normalize('NFC').trim().replace(/\s+/g, ' ');
 }
 
 // Clé d'une nouvelle valeur : « Très grand » → tres_grand ; unique parmi
@@ -53,6 +84,9 @@ export function planifierListe(
   saisies: ValeurSaisie[],
 ): { valeurs: ValeurPlanifiee[]; journal: LigneJournal[] } {
   if (saisies.length > VALEURS_MAX) throw new ErreurListe(`${VALEURS_MAX} valeurs au plus par liste.`);
+  if (saisies.filter((s) => !s.archivee).length > ACTIVES_MAX) {
+    throw new ErreurListe(`${ACTIVES_MAX} valeurs actives au plus par liste : archives-en une.`);
+  }
   const nom = LIBELLE_LISTE[liste];
   const parCle = new Map(actuelles.map((v) => [v.cle, v]));
 
@@ -76,9 +110,18 @@ export function planifierListe(
   for (const s of saisies) {
     const libelle = normaliserLibelle(s.libelle);
     if (!libelle) throw new ErreurListe(`Libellé vide dans la liste ${nom}.`);
+    if (INVISIBLE.test(libelle)) throw new ErreurListe(`« ${libelle} » contient un caractère invisible.`);
     if (libelle.length > LIBELLE_MAX) throw new ErreurListe(`« ${libelle} » : ${LIBELLE_MAX} caractères au plus.`);
-    if (libelles.has(comparable(libelle)))
-      throw new ErreurListe(`« ${libelle} » figure deux fois dans la liste ${nom}.`);
+    if (libelles.has(comparable(libelle))) {
+      const archivee = saisies.find(
+        (x) => x.archivee && comparable(normaliserLibelle(x.libelle)) === comparable(libelle),
+      );
+      throw new ErreurListe(
+        archivee
+          ? `« ${libelle} » existe déjà dans la liste ${nom}, archivée : rétablis-la plutôt.`
+          : `« ${libelle} » figure deux fois dans la liste ${nom}.`,
+      );
+    }
     libelles.add(comparable(libelle));
     if (s.cle === undefined && s.archivee)
       throw new ErreurListe(`« ${libelle} » : une nouvelle valeur ne se crée pas archivée.`);
@@ -133,11 +176,12 @@ export function planifierListe(
     }
   }
   // Ordre relatif des valeurs existantes (une valeur ajoutée ne le change pas).
-  const ordreAvant = [...actuelles].sort((a, b) => a.ordre - b.ordre || a.cle.localeCompare(b.cle));
+  const ordreAvant = trierValeurs(actuelles);
   const ordreApres = valeurs.filter((v) => !v.nouvelle);
   if (ordreAvant.map((v) => v.cle).join() !== ordreApres.map((v) => v.cle).join()) {
     journal.push({
-      cle: `${liste}.ordre`,
+      // « # » : ne peut pas être une clé de valeur ([a-z0-9_]).
+      cle: `${liste}.#ordre`,
       libelle: `${nom} · ordre : ${ordreAvant.map((v) => v.libelle).join(', ')} → ${ordreApres.map((v) => v.libelle).join(', ')}`,
       avant: ordreAvant.map((v) => v.cle),
       apres: ordreApres.map((v) => v.cle),

@@ -1,5 +1,6 @@
 import { INestApplication } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import request from 'supertest';
 import { COMPTES, SLUG, api, connecter, demarrer } from './app';
 import { urlBaseE2e } from './base';
 
@@ -18,6 +19,15 @@ describe('Réglages · listes du dossier CRM', () => {
     { cle: 'moyen', libelle: 'Moyen', archivee: false },
     { cle: 'grand', libelle: 'Grand', archivee: false },
   ];
+
+  type Valeur = { cle: string; libelle: string; archivee: boolean };
+  // La liste telle que le serveur la montre (ce que l'écran a chargé).
+  const lire = async (liste: 'standing' | 'gamme'): Promise<Valeur[]> =>
+    ((await cio.get('/listes-crm').expect(200)).body[liste] as Valeur[]).map(({ cle, libelle, archivee }) => ({
+      cle,
+      libelle,
+      archivee,
+    }));
 
   beforeAll(async () => {
     app = await demarrer();
@@ -49,8 +59,25 @@ describe('Réglages · listes du dossier CRM', () => {
     for (const compte of [COMPTES.dirgc, COMPTES.cfo]) {
       const autre = api(app, await connecter(app, compte));
       await autre.get('/listes-crm').expect(403);
-      await autre.put('/listes-crm/standing', { motif: 'essai', valeurs: standingTel() }).expect(403);
+      await autre
+        .put('/listes-crm/standing', { motif: 'essai', attendu: standingTel(), valeurs: standingTel() })
+        .expect(403);
     }
+  });
+
+  it('le CIO ne touche pas aux listes d’une autre société (slug du jeton ≠ slug de l’adresse)', async () => {
+    const jeton = await connecter(app, COMPTES.cio);
+    const autre = (await prisma.societe.findFirst({ where: { slug: { not: SLUG } } }))?.slug ?? 'autre-societe';
+    const s = request(app.getHttpServer());
+    await s
+      .get(`/api/societes/${autre}/listes-crm`)
+      .set({ Authorization: `Bearer ${jeton}` })
+      .expect(403);
+    await s
+      .put(`/api/societes/${autre}/listes-crm/standing`)
+      .set({ Authorization: `Bearer ${jeton}` })
+      .send({ motif: 'essai', attendu: standingTel(), valeurs: standingTel() })
+      .expect(403);
   });
 
   it('le CIO ajoute, renomme, réordonne ; tout entre au journal avec le motif', async () => {
@@ -58,6 +85,7 @@ describe('Réglages · listes du dossier CRM', () => {
     const { body } = await cio
       .put('/listes-crm/standing', {
         motif: 'Décision CODIR du 10/12',
+        attendu: await lire('standing'),
         valeurs: [grand, { ...moyen, libelle: 'Confort' }, economique, { libelle: 'Très grand', archivee: false }],
       })
       .expect(200);
@@ -102,14 +130,65 @@ describe('Réglages · listes du dossier CRM', () => {
       libelle: string;
       archivee: boolean;
     }[];
-    const r1 = await cio.put('/listes-crm/gamme', { motif: 'retrait', valeurs: actuelle.slice(1) }).expect(400);
+    const attendu = await lire('gamme');
+    const r1 = await cio
+      .put('/listes-crm/gamme', { motif: 'retrait', attendu, valeurs: actuelle.slice(1) })
+      .expect(400);
     expect(r1.body.message).toMatch(/ne se supprime pas/);
     await cio
-      .put('/listes-crm/gamme', { motif: 'tout archiver', valeurs: actuelle.map((v) => ({ ...v, archivee: true })) })
+      .put('/listes-crm/gamme', {
+        motif: 'tout archiver',
+        attendu,
+        valeurs: actuelle.map((v) => ({ ...v, archivee: true })),
+      })
       .expect(400);
-    await cio.put('/listes-crm/gamme', { motif: '', valeurs: actuelle }).expect(400);
-    await cio.put('/listes-crm/inconnue', { motif: 'liste inconnue', valeurs: actuelle }).expect(400);
+    const renommee = actuelle.map((v, i) => (i === 0 ? { ...v, libelle: 'Entrée de gamme' } : v));
+    await cio.put('/listes-crm/gamme', { motif: '', attendu, valeurs: renommee }).expect(400);
+    // Un motif fait d'espaces ne passe pas non plus.
+    await cio.put('/listes-crm/gamme', { motif: '     ', attendu, valeurs: renommee }).expect(400);
+    await cio.put('/listes-crm/inconnue', { motif: 'liste inconnue', attendu, valeurs: actuelle }).expect(400);
+    expect(
+      await prisma.journalReglage.count({ where: { societeId, section: 'listes_crm', cle: { startsWith: 'gamme.' } } }),
+    ).toBe(0);
     expect(await prisma.valeurListeCrm.count({ where: { societeId } })).toBe(avant);
+  });
+
+  it('page restée ouverte pendant qu’un autre enregistre : 409, son travail n’est pas écrasé', async () => {
+    const chargeeParA = await lire('gamme');
+    // B renomme « Moyen » entre-temps.
+    await cio
+      .put('/listes-crm/gamme', {
+        motif: 'Décision de B',
+        attendu: chargeeParA,
+        valeurs: chargeeParA.map((v) => (v.cle === 'moyen' ? { ...v, libelle: 'Confort' } : v)),
+      })
+      .expect(200);
+    // A, sur sa page d'avant, archive « Économique » : son envoi porterait
+    // encore « Moyen ».
+    const r = await cio
+      .put('/listes-crm/gamme', {
+        motif: 'Décision de A',
+        attendu: chargeeParA,
+        valeurs: chargeeParA.map((v) => (v.cle === 'economique' ? { ...v, archivee: true } : v)),
+      })
+      .expect(409);
+    expect(r.body.message).toMatch(/modifiée entre-temps/);
+    const apres = await lire('gamme');
+    expect(apres.find((v) => v.cle === 'moyen')?.libelle).toBe('Confort');
+    expect(apres.find((v) => v.cle === 'economique')?.archivee).toBe(false);
+    expect(
+      await prisma.journalReglage.count({ where: { societeId, section: 'listes_crm', motif: 'Décision de A' } }),
+    ).toBe(0);
+  });
+
+  it('le journal des réglages rend les lignes d’un enregistrement dans l’ordre d’écriture', async () => {
+    const { body } = await cio.get('/reglages/journal').expect(200);
+    const lignes = (body as { lot: string; libelle: string }[]).filter((l) => l.libelle.startsWith('Standing ·'));
+    expect(lignes.map((l) => l.libelle)).toEqual([
+      'Standing · ordre : Économique, Moyen, Grand → Grand, Confort, Économique',
+      'Standing · ajout : Très grand',
+      'Standing · Moyen → Confort',
+    ]);
   });
 
   it('une valeur archivée ici ne se choisit plus sur la fiche', async () => {
@@ -121,6 +200,7 @@ describe('Réglages · listes du dossier CRM', () => {
     await cio
       .put('/listes-crm/gamme', {
         motif: 'Gamme grand abandonnée',
+        attendu: await lire('gamme'),
         valeurs: actuelle.map((v) => (v.cle === 'grand' ? { ...v, archivee: true } : v)),
       })
       .expect(200);

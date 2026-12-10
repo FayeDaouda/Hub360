@@ -5142,6 +5142,11 @@ export interface components {
             orangeMoney?: string;
             confirmation?: string;
         };
+        ValeurListeAttendueDto: {
+            cle: string;
+            libelle: string;
+            archivee: boolean;
+        };
         ValeurListeSaisieDto: {
             cle?: string;
             libelle: string;
@@ -5149,6 +5154,7 @@ export interface components {
         };
         MajListeCrmDto: {
             motif: string;
+            attendu: components["schemas"]["ValeurListeAttendueDto"][];
             valeurs: components["schemas"]["ValeurListeSaisieDto"][];
         };
         LigneDevisDto: {
