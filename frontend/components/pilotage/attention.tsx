@@ -47,6 +47,7 @@ const TYPES_CONTROLE: ReadonlySet<NotificationType> = new Set<NotificationType>(
   'coordonnees_apporteur_modifiees',
   'connexion_secours',
   'reglage_gouvernance_modifie',
+  'reglage_conges_modifie',
 ]);
 
 type Ligne = {

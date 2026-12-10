@@ -126,7 +126,9 @@ export function lienNotificationAdmin(
   if (n.type === 'ecart_temps_signale') return `${base}/rh?onglet=temps`;
   if (n.type === 'ecart_temps_traite') return `${base}/mon-espace?onglet=temps`;
   if (n.type === 'bulletin_depose' || n.type === 'attestation_delivree') return `${base}/mon-espace?onglet=documents`;
-  if (n.type === 'absence_decidee') return `${base}/mon-espace?onglet=conges`;
+  // Congés payés modifiés dans Réglages (RH, CEO) : la règle en service se lit
+  // en tête de Mon espace › Congés.
+  if (n.type === 'absence_decidee' || n.type === 'reglage_conges_modifie') return `${base}/mon-espace?onglet=conges`;
   if (n.type === 'remboursement_traite') return `${base}/mon-espace?onglet=remboursements`;
   if (
     ['decision_assignee', 'rappel_decision', 'decision_en_retard', 'decision_proposee', 'decision_arbitree'].includes(

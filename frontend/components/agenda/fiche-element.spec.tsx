@@ -68,7 +68,13 @@ describe('FicheElement', () => {
   });
 
   it('une demande d’absence se décide depuis la fiche', async () => {
-    const demande = { id: 'D1', type: 'conge_paye' as const, jours: 3, validationFinale: false };
+    const demande = {
+      id: 'D1',
+      type: 'conge_paye' as const,
+      jours: 3,
+      decompte: 'ouvrables' as const,
+      validationFinale: false,
+    };
     const p = monter({ ...RDV, type: 'demande', debut: null, fin: null, annulable: false, modifiable: false, demande });
     expect(screen.getByText(/toute la journée/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Décider' }));

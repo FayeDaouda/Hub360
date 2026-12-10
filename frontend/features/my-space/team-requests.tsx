@@ -2,7 +2,13 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { ApiError } from '@/lib/client-api';
-import { getAbsencesAValider, LIBELLE_TYPE_ABSENCE, STATUT_ABSENCE, validerFinaleCeo } from '@/lib/demandes';
+import {
+  getAbsencesAValider,
+  joursDemande,
+  LIBELLE_TYPE_ABSENCE,
+  STATUT_ABSENCE,
+  validerFinaleCeo,
+} from '@/lib/demandes';
 import type { DemandeAbsence } from '@/lib/types';
 import { DecisionN1Formulaire } from '@/components/absences/decision-n1-modal';
 import { CalendrierCellule } from '@/components/absences/calendrier-cellule';
@@ -103,7 +109,7 @@ export function TeamRequests({ slug, onCount }: { slug: string; onCount: (n: num
               {request.salarie ? `${request.salarie.prenom} ${request.salarie.nom}` : 'Demande'}
             </h2>
             <p>
-              <strong>{LIBELLE_TYPE_ABSENCE[request.type]}</strong> · {request.jours} j ouvrables · du{' '}
+              <strong>{LIBELLE_TYPE_ABSENCE[request.type]}</strong> · {joursDemande(request)} · du{' '}
               {formatDate(request.dateDebut)} au {formatDate(request.dateFin)}
             </p>
             <p className="dmd-note">
@@ -137,7 +143,7 @@ function FinalApproval({ slug, request, onDone }: { slug: string; request: Deman
     <>
       <h2 className="dmd-titre">{request.salarie ? `${request.salarie.prenom} ${request.salarie.nom}` : 'Demande'}</h2>
       <p>
-        <strong>{LIBELLE_TYPE_ABSENCE[request.type]}</strong> · {request.jours} j ouvrables · du{' '}
+        <strong>{LIBELLE_TYPE_ABSENCE[request.type]}</strong> · {joursDemande(request)} · du{' '}
         {formatDate(request.dateDebut)} au {formatDate(request.dateFin)}
       </p>
       {request.commentaire && <p className="dmd-note">« {request.commentaire} »</p>}

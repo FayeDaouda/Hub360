@@ -60,7 +60,13 @@ export type ElementAgenda = {
   couleur?: string;
   // Demande d'absence à trancher (son agenda) : décision du N+1, ou
   // validation finale du CEO.
-  demande?: { id: string; type: TypeAbsence; jours: number; validationFinale: boolean };
+  demande?: {
+    id: string;
+    type: TypeAbsence;
+    jours: number;
+    decompte: 'ouvrables' | 'ouvres';
+    validationFinale: boolean;
+  };
 };
 // Réponses et rappels : les listes de @hub/domain, les mêmes qu'au serveur.
 export { LIBELLES_REPONSE, RAPPELS_AGENDA as RAPPELS, type ReponseInvitation } from '@hub/domain';

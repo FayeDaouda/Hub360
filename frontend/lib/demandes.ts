@@ -10,6 +10,7 @@ import type {
   StatutRemboursement,
   TypeAbsence,
 } from './types';
+import { formatNumber } from '@hub/domain';
 import { apiSociete } from './client-api';
 import { telechargerFichier } from './fichiers';
 
@@ -126,6 +127,11 @@ export const getCalendrierCellule = (slug: string, id: string, source: 'rh' | 'd
     slug,
     source === 'rh' ? `/rh/demandes/absences/${id}/calendrier` : `/absences/${id}/calendrier`,
   );
+
+// « 3 j ouvrables » / « 2,5 j ouvrés » : jours d'une demande, dans le type de
+// jours de la règle en vigueur à son premier jour (Réglages › Congés payés).
+export const joursDemande = (d: { jours: number; decompte: 'ouvrables' | 'ouvres' }) =>
+  `${formatNumber(d.jours)} j ${d.decompte === 'ouvres' ? 'ouvrés' : 'ouvrables'}`;
 
 export const LIBELLE_TYPE_ABSENCE: Record<TypeAbsence, string> = {
   conge_paye: 'Congé payé',

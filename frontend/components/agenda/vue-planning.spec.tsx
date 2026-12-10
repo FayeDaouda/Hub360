@@ -45,7 +45,7 @@ const DEMANDE = el({
   type: 'demande',
   titre: 'Absence · Awa Diop',
   jour: '2026-11-26',
-  demande: { id: 'd1', type: 'conge_paye', jours: 3, validationFinale: false },
+  demande: { id: 'd1', type: 'conge_paye', jours: 3, decompte: 'ouvrables', validationFinale: false },
 });
 const AVANT = el({ id: 'Avant la période', type: 'echeance', jour: '2026-11-20' });
 const ELEMENTS = [POINT, DEMANDE, AVANT, REVUE, CONGE];

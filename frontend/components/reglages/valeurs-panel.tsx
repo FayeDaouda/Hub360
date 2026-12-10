@@ -6,14 +6,16 @@ import { BarreMotif } from './barre-motif';
 import { formatDate } from '@hub/domain';
 
 // Saisie « formulaire » d'une valeur (chaînes), convertie à l'envoi.
-type Saisie = string | Record<string, string>;
+// Partagée avec le bloc Congés payés (conges-panel.tsx).
+export type Saisie = string | Record<string, string>;
+type AvecValeur = Pick<Reglage, 'valeur' | 'enService'>;
 
 const iso = (jjmmaaaa: string) => {
   const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(jjmmaaaa.trim());
   return m ? `${m[3]}-${m[2]}-${m[1]}` : null;
 };
 
-function versSaisie(r: Reglage): Saisie {
+export function versSaisie(r: AvecValeur): Saisie {
   const v = r.enService;
   const t = r.valeur;
   if (t.type === 'parts' || t.type === 'heures')
@@ -21,11 +23,12 @@ function versSaisie(r: Reglage): Saisie {
   if (t.type === 'zone')
     return v ? { de: String((v as { de: number }).de), a: String((v as { a: number }).a) } : { de: '', a: '' };
   if (t.type === 'dates') return (v as string[]).map((d) => formatDate(d)).join(', ');
+  if (t.type === 'decimal' && typeof v === 'number') return String(v).replace('.', ',');
   return v === null || v === undefined ? '' : String(v);
 }
 
 // Valeur à envoyer, ou une erreur de saisie lisible (le serveur revalide tout).
-function versValeur(r: Reglage, s: Saisie): { valeur: unknown } | { erreur: string } {
+export function versValeur(r: AvecValeur, s: Saisie): { valeur: unknown } | { erreur: string } {
   const n = (x: string) => Number(x.replace(',', '.').replace(/\s/g, ''));
   const t = r.valeur;
   switch (t.type) {
@@ -59,6 +62,13 @@ function versValeur(r: Reglage, s: Saisie): { valeur: unknown } | { erreur: stri
       return (s as string).trim() && Number.isFinite(n(s as string))
         ? { valeur: n(s as string) }
         : { erreur: 'nombre entier attendu' };
+    case 'decimal': {
+      const v = n(s as string);
+      if (!(s as string).trim() || !Number.isFinite(v)) return { erreur: 'nombre attendu, par exemple 2,5' };
+      if (Math.abs(v * 100 - Math.round(v * 100)) > 1e-9) return { erreur: 'deux décimales au plus' };
+      if (v < t.min || v > t.max) return { erreur: `entre ${t.min} et ${t.max}` };
+      return { valeur: v };
+    }
     default:
       return { valeur: (s as string).trim() };
   }
@@ -201,7 +211,8 @@ export function ValeursPanel({
         ))}
       </ul>
       <BarreMotif
-        nombre={erreurs.length ? 0 : modifiees.length}
+        nombre={modifiees.length + erreurs.length}
+        bloque={erreurs.length > 0}
         placeholder={placeholderMotif}
         onAnnuler={() => setSaisies({})}
         onEnregistrer={async (motif) => {
