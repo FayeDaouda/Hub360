@@ -72,6 +72,7 @@ model Societe {
   produitsServices      ProduitService[]
   contrats              Contrat[]
   annexesContratGabarit AnnexeContratGabarit[]
+  valeursListeCrm       ValeurListeCrm[]
   verrousNumerotation   VerrouNumerotation[]
   sequencesFactures     SequenceFacture[]
 
@@ -716,18 +717,32 @@ enum TypeBien {
   equipement
 }
 
-enum Standing {
-  economique // aucune commodité
-  moyen // quelques commodités
-  grand // tout inclus
+// Listes du dossier CRM réglables par société (lot 1 du CRM modulaire,
+// 10/12/2026). Standing = potentiel de l'ouvrage en commodités ; gamme = en
+// finitions (10/11/2026). Les listes qui déclenchent un comportement
+// (catégorie, nature, type de client) restent des énumérations.
+enum ListeCrm {
+  standing
+  gamme
 }
 
-// Standing et gamme (10/11/2026) : même échelle économique / moyen / grand.
-// Standing = potentiel de l'ouvrage en commodités ; gamme = en finitions.
-enum Gamme {
-  economique
-  moyen
-  grand
+// Une valeur d'une liste du dossier CRM. La clé est fixe : c'est elle que le
+// dossier enregistre ; le libellé et l'ordre se règlent. Une valeur utilisée
+// ne se supprime pas, elle s'archive (plus proposée, toujours affichée).
+model ValeurListeCrm {
+  id         String    @id @default(uuid())
+  societeId  String    @map("societe_id")
+  liste      ListeCrm
+  cle        String
+  libelle    String
+  ordre      Int
+  archiveeLe DateTime? @map("archivee_le")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  societe Societe @relation(fields: [societeId], references: [id], onDelete: Cascade)
+
+  @@unique([societeId, liste, cle])
+  @@map("valeurs_liste_crm")
 }
 
 enum TypeClient {
@@ -838,8 +853,9 @@ model DossierCrm {
   type                   TypeBien?
   nbPlanches             Int            @default(0) @map("nb_planches")
   surfaceTerrain         Int            @default(0) @map("surface_terrain")
-  standing               Standing?
-  gamme                  Gamme?
+  // Clés des listes de la société (ValeurListeCrm), vérifiées par CrmService.
+  standing               String?
+  gamme                  String?
   programme              String         @default("")
   statut                 StatutCrm      @default(nouveau_projet)
   clientId               String         @map("client_id")

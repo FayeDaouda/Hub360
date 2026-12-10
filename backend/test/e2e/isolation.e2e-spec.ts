@@ -93,6 +93,11 @@ describe('Isolation entre sociétés', () => {
     }
   });
 
+  it('ses listes du CRM (standing, gamme) sont les siennes, pas celles de Grey Concrete', async () => {
+    const { body } = await autre.get('/dossiers/listes').expect(200);
+    expect(body).toEqual({ standing: [], gamme: [] });
+  });
+
   it.each([
     ['devis', () => `/devis/${grey.devisId}`],
     ['facture', () => `/factures/${grey.factureId}`],

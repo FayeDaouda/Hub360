@@ -1100,6 +1100,34 @@
         ]
       }
     },
+    "/api/societes/{slug}/dossiers/listes": {
+      "get": {
+        "operationId": "CrmController_listesCrm",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "tags": [
+          "Crm"
+        ]
+      }
+    },
     "/api/societes/{slug}/dossiers/proprietaires-possibles": {
       "get": {
         "operationId": "CrmController_proprietairesPossibles",
@@ -12780,20 +12808,10 @@
             "minimum": 0
           },
           "standing": {
-            "type": "string",
-            "enum": [
-              "economique",
-              "grand",
-              "moyen"
-            ]
+            "type": "string"
           },
           "gamme": {
-            "type": "string",
-            "enum": [
-              "economique",
-              "grand",
-              "moyen"
-            ]
+            "type": "string"
           },
           "client": {
             "$ref": "#/components/schemas/ClientRefDto"
@@ -12833,20 +12851,10 @@
             "maximum": 99
           },
           "standing": {
-            "type": "string",
-            "enum": [
-              "economique",
-              "grand",
-              "moyen"
-            ]
+            "type": "string"
           },
           "gamme": {
-            "type": "string",
-            "enum": [
-              "economique",
-              "grand",
-              "moyen"
-            ]
+            "type": "string"
           },
           "ficheProgramme": {
             "type": "object",

@@ -60,6 +60,7 @@ import { OngletRentabilite } from '@/components/finances/onglet-rentabilite';
 import { OngletGroupe } from '@/components/finances/onglet-groupe';
 import { Pill } from '@/components/ui/pill';
 import { Skeleton } from '@/components/ui/feedback';
+import { ListesCrmProvider } from '@/lib/listes-crm';
 
 type Onglet = 'tableau' | 'tresorerie' | 'rentabilite' | 'devis' | 'factures' | 'temps' | 'groupe';
 type Props = { params: Promise<{ slug: string }> };
@@ -671,22 +672,25 @@ export default function FinancesPage(props: Props) {
         />
       )}
       {offre && societe && (
-        <OffrePanneau
-          slug={params.slug}
-          societe={societe}
-          catalogue={catalogue}
-          leads={leads}
-          devisId={offre.devisId}
-          dossierPresel={offre.dossier}
-          onMaj={() => {
-            recharger();
-            setLeads(null);
-          }}
-          onClose={() => {
-            setOffre(null);
-            recharger();
-          }}
-        />
+        // Libellés du standing et de la gamme du lead (listes de la société).
+        <ListesCrmProvider slug={params.slug}>
+          <OffrePanneau
+            slug={params.slug}
+            societe={societe}
+            catalogue={catalogue}
+            leads={leads}
+            devisId={offre.devisId}
+            dossierPresel={offre.dossier}
+            onMaj={() => {
+              recharger();
+              setLeads(null);
+            }}
+            onClose={() => {
+              setOffre(null);
+              recharger();
+            }}
+          />
+        </ListesCrmProvider>
       )}
       {devisPanneau && (
         <DevisPanneau

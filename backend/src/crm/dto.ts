@@ -17,7 +17,10 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { ACTIONS_CRM, ActionCrm } from './cycle';
-import { Categorie, Gamme, ModePaiement, NatureDossier, Standing, TypeClient } from '@prisma/client';
+import { Categorie, ModePaiement, NatureDossier, TypeClient } from '@prisma/client';
+
+// Clé d'une valeur de liste (standing, gamme) : minuscules, chiffres, _.
+const CLE_LISTE = /^[a-z0-9_]{1,40}$/;
 
 // Plus de sigle à la création (maquette « Nouveau projet », oct. 2026) : le
 // segment CLIENT d'une personne morale se tire de sa raison sociale.
@@ -74,8 +77,9 @@ export class CreerDossierDto {
   @IsOptional() @IsNumber() longitude?: number | null;
   @IsOptional() @IsInt() @Min(0) nbPlanches?: number;
   @IsOptional() @IsInt() @Min(0) surfaceTerrain?: number;
-  @IsOptional() @IsEnum(Standing) standing?: Standing;
-  @IsOptional() @IsEnum(Gamme) gamme?: Gamme;
+  // Clés des listes de la société (GET dossiers/listes), vérifiées par le service.
+  @IsOptional() @IsString() @Matches(CLE_LISTE) standing?: string;
+  @IsOptional() @IsString() @Matches(CLE_LISTE) gamme?: string;
   // Pas de programme à la création (09/11/2026) : il se déduit de la Fiche
   // Programme seulement, ce qui garantit une forme bâtie à toute fiche complète.
   @ValidateNested() @Type(() => ClientRefDto) client!: ClientRefDto;
@@ -113,8 +117,9 @@ export class ModifierFicheDto {
   @IsOptional() @IsEnum(Categorie) categorie?: Categorie;
   @IsOptional() @IsInt() @Min(1) surfaceTerrain?: number;
   @IsOptional() @IsInt() @Min(1) @Max(99) nbPlanches?: number;
-  @IsOptional() @IsEnum(Standing) standing?: Standing;
-  @IsOptional() @IsEnum(Gamme) gamme?: Gamme;
+  // Clés des listes de la société (GET dossiers/listes), vérifiées par le service.
+  @IsOptional() @IsString() @Matches(CLE_LISTE) standing?: string;
+  @IsOptional() @IsString() @Matches(CLE_LISTE) gamme?: string;
   // Validée et nettoyée par normaliserFiche (valeurs connues seulement).
   @IsOptional() @IsObject() ficheProgramme?: Record<string, unknown>;
 }

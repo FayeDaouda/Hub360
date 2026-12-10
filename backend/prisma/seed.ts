@@ -1,11 +1,9 @@
 import {
   Categorie,
-  Gamme,
   NatureDossier,
   NiveauCollaborateur,
   Phase,
   PrismaClient,
-  Standing,
   StatutCrm,
   StatutProjet,
   TypeBien,
@@ -333,8 +331,8 @@ async function main() {
     lng: number;
     type: TypeBien | null;
     surface: number; // 0 = à renseigner
-    standing: Standing | null;
-    gamme: Gamme | null;
+    standing: string | null;
+    gamme: string | null;
     fiche: Partial<FicheProgramme> | null; // null = Fiche Programme pas commencée
     planchesSaisies?: number; // quand elles ne se calculent pas encore
     clientId: string;

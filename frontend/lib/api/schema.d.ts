@@ -612,6 +612,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/societes/{slug}/dossiers/listes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["CrmController_listesCrm"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/societes/{slug}/dossiers/proprietaires-possibles": {
         parameters: {
             query?: never;
@@ -5053,10 +5069,8 @@ export interface components {
             longitude?: number | null;
             nbPlanches?: number;
             surfaceTerrain?: number;
-            /** @enum {string} */
-            standing?: "economique" | "grand" | "moyen";
-            /** @enum {string} */
-            gamme?: "economique" | "grand" | "moyen";
+            standing?: string;
+            gamme?: string;
             client: components["schemas"]["ClientRefDto"];
             apporteur: components["schemas"]["ApporteurDto"];
             proprietaireId?: string;
@@ -5066,10 +5080,8 @@ export interface components {
             categorie?: "amenagement" | "conception" | "developpement";
             surfaceTerrain?: number;
             nbPlanches?: number;
-            /** @enum {string} */
-            standing?: "economique" | "grand" | "moyen";
-            /** @enum {string} */
-            gamme?: "economique" | "grand" | "moyen";
+            standing?: string;
+            gamme?: string;
             ficheProgramme?: {
                 [key: string]: unknown;
             };
@@ -7862,6 +7874,27 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    CrmController_listesCrm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
             };
         };
     };

@@ -18,6 +18,13 @@ import {
   type RightSet,
 } from '@hub/domain';
 
+// Standing et gamme de Grey Concrete : même échelle (10/11/2026).
+const VALEURS_LISTES_CRM_GREY_CONCRETE = (['standing', 'gamme'] as const).flatMap((liste) => [
+  { liste, cle: 'economique', libelle: 'Économique', ordre: 1 },
+  { liste, cle: 'moyen', libelle: 'Moyen', ordre: 2 },
+  { liste, cle: 'grand', libelle: 'Grand', ordre: 3 },
+]);
+
 // Socle RÉEL du HUB : rôles, modules, société Grey Concrete (pied des
 // documents), autres sociétés du groupe annoncées « Bientôt », matrice de permissions validée par le boss, catalogue réel,
 // annexes de contrat. Aucune donnée fictive — partagé par le seed de démo
@@ -549,6 +556,14 @@ export async function installerSocle(prisma: PrismaClient) {
       ],
     });
   }
+
+  // --- Listes du dossier CRM (lot 1 du CRM modulaire, 10/12/2026) ----------
+  // Valeurs de départ, les mêmes que la migration 20261210120000 ; ajoutées
+  // si absentes, jamais réécrites (le libellé et l'ordre se règlent ensuite).
+  await prisma.valeurListeCrm.createMany({
+    data: VALEURS_LISTES_CRM_GREY_CONCRETE.map((v) => ({ ...v, societeId: grey.id })),
+    skipDuplicates: true,
+  });
 
   // --- Catalogue réel (prisma/data/catalogue-grey-concrete.json) -----------
   // Upsert par code : rejouable, resynchronise les tarifs sur la source.

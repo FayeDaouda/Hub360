@@ -1,7 +1,8 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Projet } from '@/lib/types';
+import { ListesCrmFournies, type ListesCrm } from '@/lib/listes-crm';
 import { CaracteristiquesProjet } from './caracteristiques-projet';
 
 // Fiche figée modifiable (09/11/2026) : avec `prixFige`, les champs qui fixent
@@ -11,6 +12,17 @@ import { CaracteristiquesProjet } from './caracteristiques-projet';
 // la fiche à la dernière version acceptée.
 
 vi.setConfig({ testTimeout: 30_000 });
+
+// Listes de la société (standing, gamme), dont une valeur archivée.
+const ECHELLE = [
+  { cle: 'economique', libelle: 'Économique', ordre: 1, archivee: false },
+  { cle: 'moyen', libelle: 'Moyen', ordre: 2, archivee: false },
+  { cle: 'grand', libelle: 'Grand', ordre: 3, archivee: false },
+];
+const LISTES: ListesCrm = {
+  standing: [...ECHELLE, { cle: 'luxe', libelle: 'Luxe', ordre: 4, archivee: true }],
+  gamme: ECHELLE,
+};
 
 // Villa R+1 + 1 sous-sol : 3 planches calculées (cf. lib/fiche-programme).
 const VILLA = {
@@ -56,9 +68,35 @@ describe('CaracteristiquesProjet · fiche figée (prixFige)', () => {
   it('standing et gamme restent modifiables et partent au serveur', async () => {
     const user = userEvent.setup();
     const onModifier = vi.fn().mockResolvedValue(undefined);
-    render(<CaracteristiquesProjet projet={dossier()} onModifier={onModifier} prixFige />);
+    render(
+      <ListesCrmFournies value={LISTES}>
+        <CaracteristiquesProjet projet={dossier()} onModifier={onModifier} prixFige />
+      </ListesCrmFournies>,
+    );
     await user.selectOptions(screen.getByLabelText('Standing'), 'grand');
     await waitFor(() => expect(onModifier).toHaveBeenCalledWith({ standing: 'grand' }));
+  });
+
+  it('les valeurs proposées sont celles de la société ; une valeur archivée ne l’est plus', () => {
+    render(
+      <ListesCrmFournies value={LISTES}>
+        <CaracteristiquesProjet projet={dossier()} onModifier={vi.fn()} prixFige />
+      </ListesCrmFournies>,
+    );
+    const options = within(screen.getByLabelText('Standing')).getAllByRole('option');
+    expect(options.map((o) => o.textContent)).not.toContain('Luxe');
+    expect(options.map((o) => o.textContent)).toEqual(expect.arrayContaining(['Économique', 'Moyen', 'Grand']));
+  });
+
+  it('le dossier qui porte une valeur archivée la garde, sélectionnée', () => {
+    render(
+      <ListesCrmFournies value={LISTES}>
+        <CaracteristiquesProjet projet={{ ...dossier(), standing: 'luxe' }} onModifier={vi.fn()} prixFige />
+      </ListesCrmFournies>,
+    );
+    const select = screen.getByLabelText('Standing') as HTMLSelectElement;
+    expect(select.value).toBe('luxe');
+    expect(select.selectedOptions[0].textContent).toBe('Luxe');
   });
 
   it('gabarit R+1 → R+2 (planches 3 → 4) : refusé avant l’envoi, fiche inchangée', async () => {

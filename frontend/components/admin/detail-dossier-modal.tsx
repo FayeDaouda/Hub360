@@ -5,8 +5,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import Link from 'next/link';
 import { Archive, ArrowRight, Check, Copy, Lock } from 'lucide-react';
 import {
-  GAMMES,
-  STANDINGS,
   TYPES_CLIENT,
   STATUTS_CRM,
   type Localite,
@@ -16,6 +14,7 @@ import {
   type StatutCrm,
   type TransitionDossier,
 } from '@/lib/types';
+import { libelleListe, useListesCrm } from '@/lib/listes-crm';
 import { ETAPE, formatDate, formatNumber, formatTime, isLegalEntity } from '@hub/domain';
 import { CLASSE_STATUT, actionsPossibles, type ActionCrm } from '@/lib/cycle-crm';
 import { completudeFiche, getHistorique, libelleCategorie, type OffreEmise } from '@/lib/crm';
@@ -134,6 +133,7 @@ export function DetailDossierModal({
   peutFacturer,
   onModifierFiche,
 }: Props) {
+  const listes = useListesCrm();
   // Équipes du projet : écriture sur le module « équipe » (le Dir. GC,
   // l'administration).
   const session = useSessionCourante();
@@ -263,10 +263,14 @@ export function DetailDossierModal({
     { libelle: 'Client', valeur: projet.client.nom, aide: TYPES_CLIENT[projet.client.type] },
     {
       libelle: 'Standing',
-      valeur: projet.standing ? STANDINGS[projet.standing] : manquant(),
+      valeur: projet.standing ? libelleListe(listes, 'standing', projet.standing) : manquant(),
       aide: 'Potentiel en commodités',
     },
-    { libelle: 'Gamme', valeur: projet.gamme ? GAMMES[projet.gamme] : manquant(), aide: 'Potentiel en finitions' },
+    {
+      libelle: 'Gamme',
+      valeur: projet.gamme ? libelleListe(listes, 'gamme', projet.gamme) : manquant(),
+      aide: 'Potentiel en finitions',
+    },
     {
       libelle: 'Programme',
       valeur: projet.programme.trim() || manquant('Fiche Programme à remplir'),

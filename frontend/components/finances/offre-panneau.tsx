@@ -7,7 +7,8 @@ import { creerDevis, getDevis, majDevis, REMISES_OFFRE } from '@/lib/devis';
 import { remiseDocument } from '@/lib/document-devis';
 import { COMMODITES } from '@/lib/fiche-programme';
 import { identiteSociete } from '@/lib/finances';
-import { CATEGORIES, GAMMES, STANDINGS, type Devis, type ProduitService, type Projet, type Societe } from '@/lib/types';
+import { CATEGORIES, type Devis, type ProduitService, type Projet, type Societe } from '@/lib/types';
+import { libelleListe, useListesCrm } from '@/lib/listes-crm';
 import { lignesDepuisDevis, ligneVide, type LigneForm } from '@/components/admin/lignes-devis-editeur';
 import { OffreLignes, lignesBrouillon } from './offre-lignes';
 import { OffreAnnexes } from './offre-annexes';
@@ -37,6 +38,7 @@ type Props = {
 // Enregistré automatiquement ; la soumission fait passer le lead « En
 // validation » dans le CRM, fiche complète et prestations chiffrées exigées.
 export function OffrePanneau({ slug, societe, catalogue, leads, devisId, dossierPresel, onClose, onMaj }: Props) {
+  const listes = useListesCrm();
   const [mode, setMode] = useState<'lead' | 'nouveau'>('lead');
   const [devis, setDevis] = useState<Devis | null>(null);
   const [lignes, setLignes] = useState<LigneForm[]>([ligneVide()]);
@@ -384,8 +386,11 @@ export function OffrePanneau({ slug, societe, catalogue, leads, devisId, dossier
                   valeur={lead.surfaceTerrain > 0 ? `${formatNumber(lead.surfaceTerrain)} m²` : null}
                 />
                 <Champ titre="Planches" valeur={lead.nbPlanches > 0 ? String(lead.nbPlanches) : null} />
-                <Champ titre="Standing" valeur={lead.standing ? STANDINGS[lead.standing] : null} />
-                <Champ titre="Gamme" valeur={lead.gamme ? GAMMES[lead.gamme] : null} />
+                <Champ
+                  titre="Standing"
+                  valeur={lead.standing ? libelleListe(listes, 'standing', lead.standing) : null}
+                />
+                <Champ titre="Gamme" valeur={lead.gamme ? libelleListe(listes, 'gamme', lead.gamme) : null} />
                 <Champ
                   titre="Surface × planches"
                   valeur={

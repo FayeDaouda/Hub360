@@ -134,25 +134,9 @@ export const CATEGORIES: Record<Categorie, string> = {
 };
 
 // Standing (ce que le bâtiment offre) et gamme (avec quoi on le finit) :
-// listes du doc « Création de projet côté CRM » §3.4 (oct. 2026).
-export type Standing = 'economique' | 'moyen' | 'grand';
-
-// Standing et gamme (10/11/2026) : même échelle, libellés courts ; le sens
-// est dans l'aide sous chaque champ (STANDING_AIDE, GAMME_AIDE).
-export const STANDINGS: Record<Standing, string> = {
-  economique: 'Économique',
-  moyen: 'Moyen',
-  grand: 'Grand',
-};
+// clés des listes de la société (lib/listes-crm.tsx, réglables depuis le
+// 10/12/2026) ; le sens est dans l'aide sous chaque champ.
 export const STANDING_AIDE = 'Le potentiel de l’ouvrage en termes de commodités.';
-
-export type Gamme = 'economique' | 'moyen' | 'grand';
-
-export const GAMMES: Record<Gamme, string> = {
-  economique: 'Économique',
-  moyen: 'Moyen',
-  grand: 'Grand',
-};
 export const GAMME_AIDE = 'Le potentiel de l’ouvrage en termes de finitions.';
 
 // Nature du dossier : Grey Concrete travaille en mandat pour un client
@@ -247,8 +231,8 @@ export type Projet = {
   nbPlanches: number; // nombre de planches (0 = à renseigner)
   surfaceTerrain: number; // m² (0 = à renseigner)
   client: Client;
-  standing: Standing | null;
-  gamme: Gamme | null;
+  standing: string | null; // clé de la liste de la société
+  gamme: string | null;
   programme: string; // résumé automatique de la Fiche Programme ; "" = à remplir
   ficheProgramme: FicheProgramme | null; // null = pas encore commencée
   statut: StatutCrm;
@@ -342,8 +326,8 @@ export type ModifierFichePayload = Partial<{
   categorie: Categorie;
   surfaceTerrain: number;
   nbPlanches: number;
-  standing: Standing;
-  gamme: Gamme;
+  standing: string;
+  gamme: string;
   ficheProgramme: FicheProgramme;
 }>;
 

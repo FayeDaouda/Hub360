@@ -6,6 +6,10 @@ import { FacturationService } from '../projets/facturation/facturation.service';
 import { SeuilCeoService } from '../finances/seuil-ceo.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CrmService } from './crm.service';
+import type { ListesCrmService } from './listes-crm.service';
+
+// Listes de la société : toute valeur acceptée (vérifiées dans listes-crm.service.spec.ts).
+const LISTES_OK = { verifier: jest.fn().mockResolvedValue(undefined) } as unknown as ListesCrmService;
 
 // Deux points de décision privés, appelés par leur nom : le code (toujours
 // généré, suffixe -2/-3 en cas de collision, 400 si une information manque)
@@ -38,6 +42,7 @@ function svc(prisma: ReturnType<typeof prismaMock>) {
     {} as NotificationsService,
     {} as SeuilCeoService,
     {} as OnboardingService,
+    LISTES_OK,
   ) as unknown as Prive;
 }
 
@@ -115,6 +120,7 @@ describe('CrmService.resoudreProprietaire', () => {
       {} as NotificationsService,
       {} as SeuilCeoService,
       {} as OnboardingService,
+      LISTES_OK,
     ) as unknown as P;
     return (choisi?: string) => s.resoudreProprietaire(prisma, 'S1', choisi);
   };
@@ -187,6 +193,7 @@ describe('CrmService — fiche apporteur', () => {
       notifications as unknown as NotificationsService,
       {} as SeuilCeoService,
       {} as OnboardingService,
+      LISTES_OK,
     );
     return { s, tx, notifications };
   }
@@ -278,6 +285,7 @@ describe('CrmService — fiche apporteur', () => {
       {} as NotificationsService,
       {} as SeuilCeoService,
       {} as OnboardingService,
+      LISTES_OK,
     );
     return { s, prisma };
   }
@@ -325,6 +333,7 @@ describe('CrmService.desarchiver', () => {
       {} as NotificationsService,
       {} as SeuilCeoService,
       {} as OnboardingService,
+      LISTES_OK,
     );
     return { s, tx };
   };
@@ -372,6 +381,7 @@ describe('CrmService.archiver', () => {
       {} as NotificationsService,
       {} as SeuilCeoService,
       {} as OnboardingService,
+      LISTES_OK,
     );
     return { s, prisma };
   };

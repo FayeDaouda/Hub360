@@ -6,6 +6,7 @@ import { RequiertPermission } from '../commun/permission.decorator';
 import { ETAPE } from '../rights/catalogue';
 import { CommercialService } from './commercial.service';
 import { Acteur, CrmService } from './crm.service';
+import { ListesCrmService } from './listes-crm.service';
 import {
   ActionDossierDto,
   ApporteurDto,
@@ -26,6 +27,7 @@ export class CrmController {
   constructor(
     private crm: CrmService,
     private commercial: CommercialService,
+    private listes: ListesCrmService,
   ) {}
 
   // Vue commerciale (revue COO) : « À traiter aujourd'hui » et performance
@@ -41,6 +43,14 @@ export class CrmController {
   @RequiertPermission(ETAPE.crmDossiers, 'lecture')
   findAll(@Req() req: Req, @Query('q') q?: string) {
     return this.crm.findAll(req.user.societeId, req.user, q);
+  }
+
+  // Listes de la société (standing, gamme) : valeurs proposées sur la fiche
+  // et libellés affichés. Segment fixe, déclaré avant les routes ':id'.
+  @Get('listes')
+  @RequiertPermission(ETAPE.crmDossiers, 'lecture')
+  listesCrm(@Req() req: Req) {
+    return this.listes.lister(req.user.societeId);
   }
 
   // Segment fixe, déclaré avant les routes ':id'.
