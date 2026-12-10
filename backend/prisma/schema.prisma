@@ -749,7 +749,7 @@ model Client {
   type      TypeClient
   // Sigle choisi par l'entreprise elle-même — obligatoire pour une personne
   // morale (sci/entreprise/institution) : c'est le segment CLIENT du code
-  // dossier (cf. crm/nomenclature.ts), jamais dérivé du nom. Stocké normalisé
+  // dossier (cf. packages/domain/src/crm/dossier-code.ts), jamais dérivé du nom. Stocké normalisé
   // (majuscules, lettres/chiffres). null pour un particulier.
   sigle     String?
   contact   String?

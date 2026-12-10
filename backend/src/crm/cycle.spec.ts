@@ -146,8 +146,8 @@ const DIR_GC = {
 describe('Cycle CRM — règles', () => {
   it('onboard et perdu sont définitifs (aucune action n’en part)', () => {
     for (const regle of Object.values(REGLES_ACTIONS)) {
-      expect(regle.de).not.toContain('onboard');
-      expect(regle.de).not.toContain('perdu');
+      expect(regle.from).not.toContain('onboard');
+      expect(regle.from).not.toContain('perdu');
     }
   });
 });

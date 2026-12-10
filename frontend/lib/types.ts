@@ -1,5 +1,5 @@
 import type { FicheProgramme, Forme } from './fiche-programme';
-import { yearOf, type Right, type RightSet } from '@hub/domain';
+import { yearOf, type CrmStatus, type Right, type RightSet } from '@hub/domain';
 export type Societe = {
   id: string;
   nom: string;
@@ -91,7 +91,7 @@ export type Client = {
   nom: string;
   type: TypeClient;
   // Sigle choisi par l'entreprise — obligatoire pour une personne morale,
-  // segment CLIENT du code dossier (cf. lib/nomenclature.ts).
+  // segment CLIENT du code dossier (cf. packages/domain/src/crm/dossier-code.ts).
   sigle?: string;
   contact?: string; // personne référente
   email?: string;
@@ -170,7 +170,8 @@ export const NATURES_DOSSIER: Record<NatureDossier, string> = {
 // le change jamais directement : on déclenche une ACTION (lib/cycle-crm.ts),
 // que le serveur autorise ou non. Passer à « onboard » crée le projet
 // d'exécution. onboard et perdu sont définitifs.
-export type StatutCrm = 'nouveau_projet' | 'en_validation' | 'offre_envoyee' | 'onboard' | 'perdu';
+// Statuts du profil CRM (packages/domain/src/crm/profile.ts).
+export type StatutCrm = CrmStatus;
 
 // Un seul jeu de libellés : le cycle est celui de Grey Concrete, la nature
 // « Promotion interne » restant fermée à la création.
@@ -235,7 +236,7 @@ export type NouvelleLocalitePayload = {
 
 export type Projet = {
   id: string;
-  code: string; // code dossier — ex : DF_PE.26 (cf. lib/nomenclature.ts)
+  code: string; // code dossier — ex : DF_PE.26 (cf. packages/domain/src/crm/dossier-code.ts)
   nature: NatureDossier;
   // Lead créé incomplet : null / 0 / "" = à renseigner (cf. completudeFiche).
   categorie: Categorie | null; // null = « À choisir »

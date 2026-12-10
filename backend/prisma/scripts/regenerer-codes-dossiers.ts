@@ -1,5 +1,5 @@
 import { PrismaClient } from '@prisma/client';
-import { codeAvecVariante, genererCodeDossier } from '../../src/crm/nomenclature';
+import { codeWithVariant, DEFAULT_CRM_PROFILE } from '@hub/domain';
 
 // Régénère le code de TOUS les dossiers CRM (et de leur projet d'exécution,
 // qui en garde une copie) selon la nomenclature CLIENT_LOC.AA.
@@ -39,13 +39,13 @@ async function main() {
       pris.add(d.code);
       continue;
     }
-    const base = genererCodeDossier(d.client, d.localite.code, d.createdAt);
+    const base = DEFAULT_CRM_PROFILE.dossierCode(d.client, d.localite.code, d.createdAt);
     if (!base) {
       bloques.push(`${d.code} — nom du client manquant`);
       pris.add(d.code);
       continue;
     }
-    const code = codeAvecVariante(base, pris);
+    const code = codeWithVariant(base, pris);
     pris.add(code);
     changements.push({ id: d.id, projetId: d.projet?.id ?? null, avant: d.code, apres: code });
   }
