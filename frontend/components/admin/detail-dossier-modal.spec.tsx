@@ -5,6 +5,7 @@ import { niveauSuffisant } from '@/lib/auth';
 import { getHistorique } from '@/lib/crm';
 import type { Localite, Personne, Projet, TransitionDossier } from '@/lib/types';
 import { formatDate } from '@hub/domain';
+import { ListesCrmFournies, type ListesCrm } from '@/lib/listes-crm';
 import { DetailDossierModal } from './detail-dossier-modal';
 
 // Machine chargée, rendu lourd (tiroir complet) : délais larges.
@@ -159,7 +160,8 @@ const transition = (
 
 type Props = Parameters<typeof DetailDossierModal>[0];
 
-function rendre(projet: Projet, props: Partial<Props> = {}) {
+// `listes` : listes CRM de la société fournies par la page (absentes = en cours de chargement).
+function rendre(projet: Projet, props: Partial<Props> = {}, listes?: ListesCrm) {
   const user = userEvent.setup();
   const rappels = {
     onMaj: vi.fn().mockResolvedValue(undefined),
@@ -185,6 +187,9 @@ function rendre(projet: Projet, props: Partial<Props> = {}) {
       {...rappels}
       {...props}
     />,
+    listes
+      ? { wrapper: ({ children }) => <ListesCrmFournies value={listes}>{children}</ListesCrmFournies> }
+      : undefined,
   );
   return { ...utils, ...rappels, user };
 }
@@ -874,6 +879,55 @@ describe('DetailDossierModal', () => {
       // Le type de projet n'est plus un champ de la fiche (09/11/2026).
       expect(screen.queryByText('Type de projet')).not.toBeInTheDocument();
       expect(screen.queryByRole('textbox', { name: 'Surface du terrain' })).not.toBeInTheDocument();
+    });
+
+    // Standing et gamme réglables par société (lot 1a du CRM modulaire,
+    // 10/12/2026) : le dossier porte la clé, la fiche montre le libellé de
+    // la société — et la clé tant que les listes n'ont pas répondu.
+    const LISTES: ListesCrm = {
+      standing: [
+        { cle: 'economique', libelle: 'Essentiel', ordre: 1, archivee: false },
+        { cle: 'moyen', libelle: 'Confort', ordre: 2, archivee: false },
+        { cle: 'luxe', libelle: 'Prestige (ancien)', ordre: 3, archivee: true },
+      ],
+      gamme: [{ cle: 'economique', libelle: 'Finitions simples', ordre: 1, archivee: false }],
+    };
+    const valeurDe = (libelle: string) =>
+      screen.getByText(libelle, { selector: 'dt' }).parentElement!.querySelector('.fiche-crm-valeur');
+    const verrouille = (champs: Partial<Projet> = {}) =>
+      projetComplet({ statut: 'en_validation', verrouillee: true, ...champs });
+
+    it('montre le libellé de la société pour le standing et la gamme, pas la clé', async () => {
+      rendre(verrouille(), {}, LISTES);
+      await historiqueCharge();
+      expect(valeurDe('Standing')).toHaveTextContent('Confort');
+      expect(valeurDe('Gamme')).toHaveTextContent('Finitions simples');
+      expect(valeurDe('Standing')).not.toHaveTextContent('moyen');
+    });
+
+    it('garde le libellé d’une valeur archivée que le dossier porte encore', async () => {
+      rendre(verrouille({ standing: 'luxe' }), {}, LISTES);
+      await historiqueCharge();
+      expect(valeurDe('Standing')).toHaveTextContent('Prestige (ancien)');
+    });
+
+    it('montre la clé tant que les listes de la société ne sont pas arrivées', async () => {
+      rendre(verrouille());
+      await historiqueCharge();
+      expect(valeurDe('Standing')).toHaveTextContent('moyen');
+      expect(valeurDe('Gamme')).toHaveTextContent('economique');
+    });
+
+    it('montre la clé d’une valeur absente de la liste plutôt qu’un champ vide', async () => {
+      rendre(verrouille({ gamme: 'hors_liste' }), {}, LISTES);
+      await historiqueCharge();
+      expect(valeurDe('Gamme')).toHaveTextContent('hors_liste');
+    });
+
+    it('signale un standing non renseigné, même avec les listes', async () => {
+      rendre(verrouille({ standing: null }), {}, LISTES);
+      await historiqueCharge();
+      expect(valeurDe('Standing')).toHaveTextContent('à renseigner');
     });
 
     it('annonce autant de champs dans le titre que la liste en affiche', async () => {

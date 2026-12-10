@@ -30,15 +30,20 @@ export class ListesCrmService {
   // Valeur saisie sur un dossier : elle doit exister dans la liste de la
   // société et ne pas être archivée — sauf si c'est la valeur que le dossier
   // porte déjà (une valeur archivée se garde, elle ne se choisit plus).
-  // undefined = champ non envoyé, rien à vérifier.
+  // undefined = champ non envoyé, rien à vérifier. null = effacer : refusé,
+  // une valeur se corrige mais ne s'efface pas (null sur un dossier qui n'en
+  // a pas ne change rien).
   async verifier(
     db: Prisma.TransactionClient | PrismaService,
     societeId: string,
     liste: ListeCrm,
-    cle: string | undefined,
+    cle: string | null | undefined,
     actuelle: string | null = null,
   ): Promise<void> {
     if (cle === undefined || cle === actuelle) return;
+    if (cle === null) {
+      throw new BadRequestException(`Le ${liste} ne s’efface pas : choisis une autre valeur de la liste.`);
+    }
     const valeur = await db.valeurListeCrm.findUnique({
       where: { societeId_liste_cle: { societeId, liste, cle } },
       select: { archiveeLe: true },

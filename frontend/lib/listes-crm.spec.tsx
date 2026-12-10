@@ -45,7 +45,7 @@ describe('listes du dossier CRM', () => {
   });
 
   it('lecture refusée : les listes restent absentes, sans erreur', async () => {
-    vi.spyOn(clientApi, 'apiSociete').mockRejectedValue(new Error('403'));
+    vi.spyOn(clientApi, 'apiSociete').mockRejectedValue(new clientApi.ApiError('refus', 403));
     function Lecteur() {
       return <span>{useListesCrm() ? 'listes' : 'aucune'}</span>;
     }
@@ -55,5 +55,45 @@ describe('listes du dossier CRM', () => {
       </ListesCrmProvider>,
     );
     await waitFor(() => expect(screen.getByText('aucune')).toBeTruthy());
+  });
+});
+
+describe('listes du dossier CRM · cas limites', () => {
+  it('valeur que le dossier porte mais absente de la liste : proposée telle quelle', () => {
+    expect(valeursProposees(LISTES, 'gamme', 'ancienne').map((v) => v.cle)).toEqual(['moyen', 'ancienne']);
+  });
+
+  it('chargement en échec (hors refus) : un second essai', async () => {
+    vi.useFakeTimers();
+    const appel = vi
+      .spyOn(clientApi, 'apiSociete')
+      .mockRejectedValueOnce(new clientApi.ApiError('panne', 500))
+      .mockResolvedValueOnce(LISTES);
+    function Lecteur() {
+      const listes = useListesCrm();
+      return <span>{listes ? 'listes' : 'aucune'}</span>;
+    }
+    render(
+      <ListesCrmProvider slug="grey-concrete">
+        <Lecteur />
+      </ListesCrmProvider>,
+    );
+    await vi.advanceTimersByTimeAsync(3000);
+    vi.useRealTimers();
+    await waitFor(() => expect(screen.getByText('listes')).toBeTruthy());
+    expect(appel).toHaveBeenCalledTimes(2);
+  });
+
+  it('lecture du CRM refusée (403) : pas de second essai', async () => {
+    vi.useFakeTimers();
+    const appel = vi.spyOn(clientApi, 'apiSociete').mockRejectedValue(new clientApi.ApiError('refus', 403));
+    render(
+      <ListesCrmProvider slug="grey-concrete">
+        <span />
+      </ListesCrmProvider>,
+    );
+    await vi.advanceTimersByTimeAsync(5000);
+    vi.useRealTimers();
+    expect(appel).toHaveBeenCalledTimes(1);
   });
 });

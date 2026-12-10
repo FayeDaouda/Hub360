@@ -8,8 +8,10 @@
 //
 // HORS PROFIL, encore propre à Grey Concrete (lots suivants, voir
 // docs/adr/0004-paquet-partage-domain.md, complément du 10/12/2026) :
-//  - les statuts eux-mêmes et les listes du dossier (type de bien, standing,
-//    gamme, catégorie, nature, type de client) : énumérations Prisma ;
+//  - les statuts eux-mêmes et les listes du dossier qui déclenchent un
+//    comportement (catégorie, nature, type de client) : énumérations Prisma ;
+//    standing et gamme sont réglables par société depuis le lot 1
+//    (table ValeurListeCrm) ;
 //  - les champs propres au dossier (surface du terrain, planches, standing,
 //    gamme, catégorie de conception) : colonnes de DossierCrm ;
 //  - la Fiche Programme (backend/src/crm/fiche-programme.ts et son miroir) ;

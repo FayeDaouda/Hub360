@@ -133,8 +133,9 @@ export class CrmService {
       if (!localite) throw new NotFoundException('Localité introuvable');
 
       const proprietaireId = await this.resoudreProprietaire(tx, societeId, dto.proprietaireId);
-      await this.listes.verifier(tx, societeId, 'standing', dto.standing);
-      await this.listes.verifier(tx, societeId, 'gamme', dto.gamme);
+      // null à la création = pas encore renseigné (lead incomplet).
+      await this.listes.verifier(tx, societeId, 'standing', dto.standing ?? undefined);
+      await this.listes.verifier(tx, societeId, 'gamme', dto.gamme ?? undefined);
       const dossier = await tx.dossierCrm.create({
         data: {
           societeId,
@@ -363,8 +364,6 @@ export class CrmService {
     if (figee && !aLaPermission(acteur.permissions, ETAPE.crmFicheFigee, 'ecriture')) {
       throw new ConflictException('Fiche verrouillée depuis la soumission de l’offre.');
     }
-    await this.listes.verifier(this.prisma, societeId, 'standing', dto.standing, dossier.standing);
-    await this.listes.verifier(this.prisma, societeId, 'gamme', dto.gamme, dossier.gamme);
     // Fiche Programme : programme (résumé) déduit ; planches déduites dès
     // qu'elles se calculent, saisies sinon.
     let fiche: FicheProgramme | undefined;
@@ -428,6 +427,9 @@ export class CrmService {
       : [];
 
     const maj = await this.prisma.$transaction(async (tx) => {
+      // Dans la transaction : une valeur archivée au même instant ne passe pas.
+      await this.listes.verifier(tx, societeId, 'standing', dto.standing, dossier.standing);
+      await this.listes.verifier(tx, societeId, 'gamme', dto.gamme, dossier.gamme);
       const ecrit = await tx.dossierCrm.update({
         where: { id },
         data: {
