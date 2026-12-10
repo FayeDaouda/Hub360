@@ -1,9 +1,9 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ThrottlerGuard } from '@nestjs/throttler';
-import { json } from 'express';
 import request from 'supertest';
 import { AppModule } from '../../src/app.module';
+import { appliquerLimitesCorps } from '../../src/commun/limites-corps';
 
 export const SLUG = 'grey-concrete';
 export const MOT_DE_PASSE = 'changeme123';
@@ -26,7 +26,7 @@ export async function demarrer(): Promise<INestApplication> {
     .useValue({ canActivate: () => true })
     .compile();
   const app = module.createNestApplication();
-  app.use(json({ limit: '30mb' }));
+  appliquerLimitesCorps(app, 'api');
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
   app.setGlobalPrefix('api');
   await app.init();

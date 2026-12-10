@@ -36,6 +36,39 @@ describe('FiltreExceptionsGlobal', () => {
     expect(corps().timestamp).toEqual(expect.any(String));
   });
 
+  // Erreurs des analyseurs de corps (body-parser) : faute du client, pas 500.
+  const erreurAnalyseur = (message: string, type: string, status: number) =>
+    Object.assign(new Error(message), { type, status, statusCode: status, expose: true });
+
+  it.each([
+    [
+      'envoi trop volumineux',
+      erreurAnalyseur('request entity too large', 'entity.too.large', 413),
+      413,
+      'Envoi trop volumineux.',
+    ],
+    ['JSON illisible', erreurAnalyseur('Unexpected token', 'entity.parse.failed', 400), 400, 'Requête invalide.'],
+    [
+      'encodage inconnu',
+      erreurAnalyseur('unsupported charset', 'charset.unsupported', 415),
+      415,
+      'Format de la requête non pris en charge.',
+    ],
+  ])('analyseur de corps, %s : statut du client, message générique, aucune alerte', (_cas, e, attendu, message) => {
+    const { host, status, corps } = faireHost();
+    filtre.catch(e, host);
+    expect(status).toHaveBeenCalledWith(attendu);
+    expect(corps()).toMatchObject({ statusCode: attendu, message });
+    expect(reporter.report).not.toHaveBeenCalled();
+  });
+
+  it('une erreur ordinaire avec un statut 4xx mais sans type d’analyseur reste un 500', () => {
+    const { host, status } = faireHost();
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    filtre.catch(Object.assign(new Error('boum'), { status: 404 }), host);
+    expect(status).toHaveBeenCalledWith(500);
+  });
+
   it('erreurs de validation : message[] préservé tel quel', () => {
     const { host, corps } = faireHost();
     filtre.catch(

@@ -72,6 +72,9 @@ export class FiltreExceptionsGlobal implements ExceptionFilter {
       return err(HttpStatus.BAD_REQUEST, 'Requête invalide.');
     }
 
+    const statutClient = statutAnalyseurCorps(exception);
+    if (statutClient) return err(statutClient, MESSAGES_ANALYSEUR[statutClient] ?? 'Requête invalide.');
+
     return err(HttpStatus.INTERNAL_SERVER_ERROR, 'Une erreur interne est survenue.');
   }
 
@@ -95,6 +98,22 @@ export class FiltreExceptionsGlobal implements ExceptionFilter {
     }
   }
 }
+
+// Erreurs des analyseurs de corps d'Express (body-parser) : JSON illisible,
+// envoi trop volumineux, encodage inconnu… Elles portent un `type` et un statut
+// 4xx : une faute du client, jamais une erreur serveur (elles devenaient des
+// 500, avec alerte ; diagnostic du 10/12/2026).
+function statutAnalyseurCorps(e: unknown): number | null {
+  if (!(e instanceof Error)) return null;
+  const { type, status } = e as Error & { type?: unknown; status?: unknown };
+  if (typeof type !== 'string' || typeof status !== 'number') return null;
+  return status >= 400 && status < 500 ? status : null;
+}
+
+const MESSAGES_ANALYSEUR: Partial<Record<number, string>> = {
+  [HttpStatus.PAYLOAD_TOO_LARGE]: 'Envoi trop volumineux.',
+  [HttpStatus.UNSUPPORTED_MEDIA_TYPE]: 'Format de la requête non pris en charge.',
+};
 
 function err(status: number, message: string): { status: number; corps: CorpsErreur } {
   return { status, corps: { statusCode: status, error: nomStatut(status), message } };
