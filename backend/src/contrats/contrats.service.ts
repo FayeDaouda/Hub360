@@ -30,6 +30,31 @@ const AVEC_DETAIL = {
 const OFFRE_RETENUE: StatutDevis[] = ['accepte', 'transforme'];
 
 type ContratDetail = Prisma.ContratGetPayload<{ include: typeof AVEC_DETAIL }>;
+
+// Ce que la fiche du contrat affiche : jamais le document sur mesure, le scan
+// ni les pièces des annexes (data URI de plusieurs Mo), servis à part par
+// leurs routes (diagnostic du 10/12/2026).
+const CONTRAT_ECRAN = {
+  id: true,
+  mode: true,
+  statut: true,
+  contenu: true,
+  montantOffreHt: true,
+  signataireNom: true,
+  signataireFonction: true,
+  documentNom: true,
+  dateEnvoi: true,
+  signeLe: true,
+  modeSignature: true,
+  signeParNom: true,
+  signatureTrace: true,
+  scanNom: true,
+  annexes: {
+    orderBy: { ordre: 'asc' },
+    select: { id: true, libelle: true, automatique: true, statut: true, fichierNom: true },
+  },
+} satisfies Prisma.ContratSelect;
+type ContratEcran = Prisma.ContratGetPayload<{ select: typeof CONTRAT_ECRAN }>;
 type LigneMontant = { tauxTva: Prisma.Decimal; quantite: Prisma.Decimal; prixUnitaire: Prisma.Decimal };
 type SignatairesSociete = {
   contratSignataireNom: string | null;
@@ -78,7 +103,7 @@ export class ContratsService {
     const dossier = await this.prisma.dossierCrm.findFirst({
       where: { id: dossierId, societeId },
       include: {
-        contrat: { include: AVEC_DETAIL },
+        contrat: { select: CONTRAT_ECRAN },
         offres: { where: { statut: { in: OFFRE_RETENUE } }, include: { lignes: true }, take: 1 },
         societe: true,
       },
@@ -540,7 +565,7 @@ export class ContratsService {
     return c;
   }
 
-  private formater(c: ContratDetail) {
+  private formater(c: ContratEcran) {
     return {
       id: c.id,
       mode: c.mode,
