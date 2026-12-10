@@ -9,6 +9,8 @@ import type { ContenuGabarit } from './gabarit';
 
 export type TypeValeur =
   | { type: 'entier'; min: number; max: number; unite?: string }
+  // Nombre à 2 décimales au plus (taux d'acquisition des congés).
+  | { type: 'decimal'; min: number; max: number; unite?: string }
   | { type: 'parts'; cles: string[] } // somme = 100
   | { type: 'heures'; cles: string[] } // plusieurs durées nommées
   // enService : libellé affiché après « En service : » quand il diffère de l'option.
@@ -29,6 +31,14 @@ export type DefinitionReglage = {
   // Seuil de gouvernance : chaque modification est notifiée au CEO (en plus
   // du journal), comme les coordonnées de paiement (revue Dir. GC, 21/10/2026).
   gouvernance?: boolean;
+  // Réglable par toute société qui a des salariés, même sans gabarit (règles
+  // RH : jours fériés, congés payés — 10/12/2026).
+  toutesSocietes?: boolean;
+  // D'où vient la valeur par défaut : texte légal (à vérifier) ou politique
+  // interne. Préparé pour les niveaux pays et convention (ouverture du HUB).
+  source?: string;
+  // Valeur en dessous de laquelle un avertissement est affiché, sans bloquer.
+  alerteSous?: { valeur: number; message: string };
 };
 
 export const REGLES: DefinitionReglage[] = [
@@ -130,16 +140,9 @@ export const REGLES: DefinitionReglage[] = [
     libelle: 'Jours fériés',
     valeur: { type: 'dates' },
     defaut: [],
-    aide: "Retirés du calendrier ouvrable de tous les projets, en cours compris : une échéance qui traverse un jour férié recule d'un jour.",
+    aide: "Retirés du calendrier ouvrable de tous les projets, en cours compris : une échéance qui traverse un jour férié recule d'un jour. Ils ne sont pas décomptés d'un congé.",
     appliquee: true, // temps de travail (lot 4) et décompte des congés (lot 2)
-  },
-  {
-    cle: 'plafond_report_conges',
-    libelle: 'Plafond de report des congés (jours)',
-    valeur: { type: 'entier', min: 0, max: 60, unite: 'j' },
-    defaut: 0,
-    aide: "Congés payés non pris reportés sur l'année suivante, au plus ce nombre de jours (report plafonné, décision du 19/10/2026). 0 = aucun report. Compté à partir de 2026.",
-    appliquee: true, // solde de « Congés et absences » (regles-conges.ts)
+    toutesSocietes: true,
   },
   {
     cle: 'alerte_fin_cdd_jours',
@@ -217,6 +220,83 @@ export const REGLES: DefinitionReglage[] = [
   },
 ];
 
+// Congés payés (10/12/2026) : règles VERSIONNÉES, chacune avec une date
+// d'effet (table versions_reglage) — un changement ne réécrit jamais les soldes
+// des périodes passées. Réglables par toute société qui a des salariés.
+// Calcul : src/rh/regles-conges.ts. Valeurs par défaut = le comportement
+// d'avant le réglage, sauf le délai de pose (décision du user, 10/12/2026).
+export const CONGES: DefinitionReglage[] = [
+  {
+    cle: 'jours_acquis_par_mois',
+    libelle: 'Jours acquis par mois de service',
+    valeur: { type: 'decimal', min: 0, max: 5, unite: 'j/mois' },
+    defaut: 2,
+    aide: "Acquis dès l'entrée, période d'essai comprise. Un mois de service compte au taux en vigueur à son dernier jour.",
+    appliquee: true,
+    toutesSocietes: true,
+    // Référence à confirmer sur le texte du JO n° 7931 du 17/09/2026 (loi
+    // n° 2026-18 ou 2026-19 selon les sources, art. 241 et 249) avant d'en
+    // afficher le numéro et les articles (revue rh-expert, 10/12/2026).
+    source: 'Code du travail du Sénégal (2026) : 2 jours ouvrables par mois de service effectif.',
+    // Comparée seulement quand le décompte saisi est en jours ouvrables.
+    alerteSous: {
+      valeur: 2,
+      message: 'En dessous de la référence légale sénégalaise : 2 jours ouvrables par mois de service.',
+    },
+  },
+  {
+    cle: 'decompte_conges',
+    libelle: 'Jours comptés dans un congé',
+    valeur: {
+      type: 'choix',
+      options: [
+        {
+          valeur: 'ouvrables',
+          libelle: 'Jours ouvrables, lundi → samedi (défaut)',
+          enService: 'jours ouvrables (lundi → samedi)',
+        },
+        { valeur: 'ouvres', libelle: 'Jours ouvrés, lundi → vendredi', enService: 'jours ouvrés (lundi → vendredi)' },
+      ],
+    },
+    defaut: 'ouvrables',
+    aide: 'Les jours fériés ne sont jamais décomptés. Les soldes, le report et les demandes déjà déposées ne sont pas convertis : en changeant de type de jours, ajuster le taux mensuel dans le même enregistrement.',
+    appliquee: true,
+    toutesSocietes: true,
+    source: 'Code du travail du Sénégal (2026) : référence exprimée en jours ouvrables.',
+  },
+  {
+    cle: 'delai_pose_conges',
+    libelle: 'Congés payés posables',
+    valeur: {
+      type: 'choix',
+      options: [
+        { valeur: 'des_entree', libelle: "Dès l'entrée", enService: "dès l'entrée" },
+        {
+          valeur: 'apres_essai',
+          libelle: "Après la période d'essai (défaut)",
+          enService: "après la période d'essai",
+        },
+        { valeur: 'apres_12_mois', libelle: 'Après 12 mois de service', enService: 'après 12 mois de service' },
+      ],
+    },
+    defaut: 'apres_essai',
+    aide: "Seul le congé payé est concerné : une maladie ou une permission exceptionnelle n'est jamais bloquée. Sans fin d'essai renseignée, le salarié est considéré sans période d'essai. Sans date d'entrée, aucun congé payé n'est posable.",
+    appliquee: true,
+    toutesSocietes: true,
+    source: 'Politique interne (décision du 10/12/2026)',
+  },
+  {
+    cle: 'plafond_report_conges',
+    libelle: 'Plafond de report des congés (jours)',
+    valeur: { type: 'entier', min: 0, max: 60, unite: 'j' },
+    defaut: 0,
+    aide: "Congés payés non pris reportés sur l'année suivante, au plus ce nombre de jours. 0 = aucun report. Compté à partir de 2026 ; le plafond en vigueur le 1er janvier s'applique au report de l'année écoulée.",
+    appliquee: true,
+    toutesSocietes: true,
+    source: 'Politique interne (report plafonné, décision du 19/10/2026)',
+  },
+];
+
 export const OBJECTIFS: DefinitionReglage[] = [
   {
     cle: 'objectif_nouveaux_projets',
@@ -267,6 +347,9 @@ export const GABARITS_PAR_SOCIETE: Record<string, { code: string; contenu: Conte
   'grey-concrete': [{ code: 'GC-CONCEPTION', contenu: GABARIT_GC_CONCEPTION }],
 };
 
+// Liste de dates (jours fériés) : une borne raisonnable, relue à chaque calcul.
+const MAX_DATES = 200;
+
 // Valide et normalise une valeur saisie ; lève une Error lisible sinon.
 export function normaliser(def: DefinitionReglage, v: unknown): unknown {
   const t = def.valeur;
@@ -279,6 +362,17 @@ export function normaliser(def: DefinitionReglage, v: unknown): unknown {
       if (!nombre(v) || !Number.isInteger(v) || (v as number) < t.min || (v as number) > t.max)
         refus(`entier de ${t.min} à ${t.max} attendu.`);
       return v;
+    case 'decimal': {
+      const centiemes = nombre(v) ? Math.round((v as number) * 100) : NaN;
+      if (
+        !nombre(v) ||
+        Math.abs((v as number) * 100 - centiemes) > 1e-6 ||
+        (v as number) < t.min ||
+        (v as number) > t.max
+      )
+        refus(`nombre de ${t.min} à ${t.max}, 2 décimales au plus, attendu.`);
+      return centiemes / 100;
+    }
     case 'parts': {
       const o = (v ?? {}) as Record<string, unknown>;
       if (!t.cles.every((k) => nombre(o[k]) && Number.isInteger(o[k]) && (o[k] as number) >= 0))
@@ -308,7 +402,9 @@ export function normaliser(def: DefinitionReglage, v: unknown): unknown {
       ) {
         refus('dates AAAA-MM-JJ attendues.');
       }
-      return [...new Set(v as string[])].sort();
+      const dates = [...new Set(v as string[])].sort();
+      if (dates.length > MAX_DATES) refus(`${MAX_DATES} dates au plus.`);
+      return dates;
     }
     case 'pourcentage':
       if (v === null) return null;

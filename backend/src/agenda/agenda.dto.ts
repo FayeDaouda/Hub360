@@ -123,7 +123,14 @@ export class ElementAgendaDto {
   participants: ParticipantDto[];
   // Demande d'absence à trancher : son identifiant ; `validationFinale` = celle
   // du CEO (demande de la RH), sinon la décision du N+1.
-  demande?: { id: string; type: TypeAbsence; jours: number; validationFinale: boolean };
+  // `decompte` : jours ouvrables ou ouvrés (règle du premier jour de l'absence).
+  demande?: {
+    id: string;
+    type: TypeAbsence;
+    jours: number;
+    decompte: 'ouvrables' | 'ouvres';
+    validationFinale: boolean;
+  };
   // Rendez-vous importé (18/11/2026) : la couleur de son agenda d'origine
   // (« #rrggbb »), pour la personne elle-même.
   couleur?: string;

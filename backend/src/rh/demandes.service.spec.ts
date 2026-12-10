@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException } from '@nes
 import { PrismaService } from '../prisma/prisma.service';
 import { ReglagesService } from '../reglages/reglages.service';
 import { DemandesService } from './demandes.service';
+import { reglesConges } from './regles-conges';
 import type { NotificationsService } from '../notifications/notifications.service';
 
 const NOTIFS = {
@@ -30,8 +31,28 @@ const TACHE = {
   projet: { code: 'PRJ.26' },
 };
 
+// Réglages : jours fériés vides ; règles de congés à leur valeur par défaut,
+// ou celles du test (versions datées).
+function reglagesMock(versions: Parameters<typeof reglesConges>[0] = []) {
+  return {
+    joursFeries: jest
+      .fn()
+      .mockImplementation((ids: string[]) => Promise.resolve(new Map(ids.map((i) => [i, new Set<string>()])))),
+    reglesConges: jest
+      .fn()
+      .mockImplementation((ids: string[]) => Promise.resolve(new Map(ids.map((i) => [i, reglesConges(versions)])))),
+  } as unknown as ReglagesService;
+}
+
 function svc(
-  o: { demande?: object; moiCollab?: string; taches?: object[]; moi?: object | null; demandeurRh?: boolean } = {},
+  o: {
+    demande?: object;
+    moiCollab?: string;
+    taches?: object[];
+    moi?: object | null;
+    demandeurRh?: boolean;
+    versions?: Parameters<typeof reglesConges>[0];
+  } = {},
 ) {
   const update = jest.fn().mockImplementation(({ data }) => ({ ...DEMANDE, ...o.demande, ...data }));
   const majTache = jest.fn().mockReturnValue('majTache');
@@ -56,10 +77,24 @@ function svc(
       findUnique: jest
         .fn()
         .mockResolvedValue({ societeId: 'S', collaborateur: { id: 'COLLAB', celluleId: 'CEL', societeId: 'S' } }),
-      findFirst: jest.fn().mockResolvedValue(o.moi === undefined ? { id: 'DOS1', collaborateur: null } : o.moi),
-      findUniqueOrThrow: jest
+      // Entré en 2024, sans période d'essai : aucun délai de pose par défaut.
+      findFirst: jest
         .fn()
-        .mockResolvedValue({ societeId: 'S', prenom: 'Awa', nom: 'Diop', utilisateurId: 'UA', collaborateur: null }),
+        .mockResolvedValue(
+          o.moi === null
+            ? null
+            : { id: 'DOS1', societeId: 'S', dateEntree: '2024-01-01', finEssai: null, collaborateur: null, ...o.moi },
+        ),
+      findUniqueOrThrow: jest.fn().mockResolvedValue({
+        societeId: 'S',
+        prenom: 'Awa',
+        nom: 'Diop',
+        utilisateurId: 'UA',
+        collaborateur: null,
+        dateEntree: '2024-01-01',
+        finEssai: null,
+        ...(o.moi ?? {}),
+      }),
       // Demandeur RH ? (validation finale par le CEO) — non par défaut.
       count: jest.fn().mockResolvedValue(o.demandeurRh ? 1 : 0),
       findMany: jest.fn().mockResolvedValue(o.demandeurRh ? [{ id: 'DOS1' }] : []),
@@ -71,15 +106,7 @@ function svc(
       .mockImplementation((ops: unknown[]) => Promise.resolve(ops.map(() => ({ ...DEMANDE, statut: 'accord_n1' })))),
   } as unknown as PrismaService;
   return {
-    s: new DemandesService(
-      prisma,
-      {
-        joursFeries: jest
-          .fn()
-          .mockImplementation((ids: string[]) => Promise.resolve(new Map(ids.map((i) => [i, new Set<string>()])))),
-      } as unknown as ReglagesService,
-      NOTIFS,
-    ),
+    s: new DemandesService(prisma, reglagesMock(o.versions), NOTIFS),
     update,
     majTache,
   };
@@ -206,6 +233,17 @@ describe('DemandesService.deposerAbsence (N+1 selon le compte)', () => {
   it('compte sans dossier du personnel → 404', async () => {
     await expect(deposer('collaborateur', null)).rejects.toThrow('Aucun dossier');
   });
+  it('jours décomptés et mode figés sur la demande (défaut : ouvrables)', async () => {
+    await expect(deposer('Salarié')).resolves.toMatchObject({ jours: 5, decompte: 'ouvrables' });
+    // Jours ouvrés depuis le 01/10/2026 : semaine du 05/10 → 5 j, samedi exclu.
+    const ouvres = svc({ versions: [{ cle: 'decompte_conges', effetLe: '2026-10-01', valeur: 'ouvres' }] });
+    await expect(
+      ouvres.s.deposerAbsence(
+        { userId: 'U', societeId: 'S', role: 'Salarié' },
+        { ...CONGE, dateDebut: '2026-10-05', dateFin: '2026-10-10' },
+      ),
+    ).resolves.toMatchObject({ jours: 5, decompte: 'ouvres' });
+  });
   it('maquette : motif facultatif pour un congé payé, requis sinon', async () => {
     const maladie = { type: 'maladie' as const, dateDebut: '2026-10-05', dateFin: '2026-10-06' };
     await expect(svc().s.deposerAbsence({ userId: 'U', societeId: 'S', role: 'Salarié' }, maladie)).rejects.toThrow(
@@ -296,11 +334,7 @@ describe('DemandesService · listes d’absences sans le justificatif', () => {
         findMany: jest.fn().mockResolvedValue([]),
       },
     } as unknown as PrismaService;
-    const s = new DemandesService(
-      prisma,
-      { regle: jest.fn().mockResolvedValue(0) } as unknown as ReglagesService,
-      NOTIFS,
-    );
+    const s = new DemandesService(prisma, reglagesMock(), NOTIFS);
     return { s, findMany };
   }
 
@@ -378,5 +412,101 @@ describe('DemandesService · listes d’absences sans le justificatif', () => {
     await expect(s.mesDemandes(CHEF)).resolves.toMatchObject({ absences: [] });
     await expect(s.aValider(CHEF)).resolves.toEqual([]);
     await expect(s.listeRh()).resolves.toMatchObject({ absences: [] });
+  });
+});
+
+// Délai de pose (congés réglables, 10/12/2026) : seul le congé payé est bloqué,
+// contrôlé au dépôt, à la proposition d'autres dates et à leur acceptation.
+describe('DemandesService · délai de pose des congés payés', () => {
+  const SALARIE = { userId: 'U', societeId: 'S', role: 'Salarié' };
+  const enEssai = { dateEntree: '2026-09-01', finEssai: '2099-12-31' };
+  it('congé payé pendant la période d’essai : refusé avec la date et la raison', async () => {
+    await expect(
+      svc({ moi: enEssai }).s.deposerAbsence(SALARIE, {
+        type: 'conge_paye',
+        dateDebut: '2026-10-05',
+        dateFin: '2026-10-09',
+      }),
+    ).rejects.toThrow("à partir du 01/01/2100 (fin de votre période d'essai le 31/12/2099)");
+  });
+  it('maladie pendant la période d’essai : jamais bloquée', async () => {
+    await expect(
+      svc({ moi: enEssai }).s.deposerAbsence(SALARIE, {
+        type: 'maladie',
+        dateDebut: '2026-10-05',
+        dateFin: '2026-10-06',
+        commentaire: 'Arrêt',
+      }),
+    ).resolves.toMatchObject({ type: 'maladie' });
+  });
+  it('sans date d’entrée : congé payé refusé, renvoi vers la RH', async () => {
+    await expect(
+      svc({ moi: { dateEntree: null } }).s.deposerAbsence(SALARIE, {
+        type: 'conge_paye',
+        dateDebut: '2026-10-05',
+        dateFin: '2026-10-09',
+      }),
+    ).rejects.toThrow('Voyez avec la RH');
+  });
+  it('N+1 : d’autres dates trop tôt sont refusées', async () => {
+    const { s } = svc({ moi: enEssai });
+    await expect(
+      s.decider(CHEF, 'D1', { decision: 'autres_dates', dateDebut: '2026-11-02', dateFin: '2026-11-06' }),
+    ).rejects.toThrow('date à partir de laquelle Awa peut poser des congés payés');
+  });
+  it('acceptation d’autres dates : délai revérifié, jours recalculés', async () => {
+    const proposees = { statut: 'autres_dates', datesProposeesDebut: '2026-11-02', datesProposeesFin: '2026-11-07' };
+    await expect(svc({ moi: enEssai, demande: proposees }).s.repondreAutresDates(SALARIE, 'D1', true)).rejects.toThrow(
+      BadRequestException,
+    );
+    await expect(svc({ demande: proposees }).s.repondreAutresDates(SALARIE, 'D1', true)).resolves.toMatchObject({
+      statut: 'attente_n1',
+      jours: 6,
+      decompte: 'ouvrables',
+    });
+  });
+});
+
+describe('DemandesService · corrections des revues (10/12/2026)', () => {
+  const SALARIE = { userId: 'U', societeId: 'S', role: 'Salarié' };
+  it('N+1 : une période sans aucun jour décompté est refusée dès la proposition', async () => {
+    // Le 04/10/2026 est un dimanche.
+    await expect(
+      svc().s.decider(CHEF, 'D1', { decision: 'autres_dates', dateDebut: '2026-10-04', dateFin: '2026-10-04' }),
+    ).rejects.toThrow('Aucun jour décompté sur cette période (ni dimanche, ni jour férié).');
+  });
+  it('acceptation de dates trop tôt : message propre à ce cas', async () => {
+    const proposees = { statut: 'autres_dates', datesProposeesDebut: '2026-11-02', datesProposeesFin: '2026-11-07' };
+    await expect(
+      svc({ moi: { dateEntree: '2026-09-01', finEssai: '2099-12-31' }, demande: proposees }).s.repondreAutresDates(
+        SALARIE,
+        'D1',
+        true,
+      ),
+    ).rejects.toThrow('Les dates proposées commencent avant le 01/01/2100 : vous ne pouvez pas les accepter.');
+  });
+  it('solde : légende, prochain taux, jours comptés et délai de pose fournis par le serveur', async () => {
+    const versions = [{ cle: 'jours_acquis_par_mois', effetLe: '2099-01-01', valeur: 2.5 }];
+    const prisma = {
+      dossierPersonnel: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'DOS1',
+          societeId: 'S',
+          dateEntree: '2024-01-01',
+          finEssai: null,
+          collaborateur: null,
+        }),
+      },
+      demandeAbsence: { findMany: jest.fn().mockResolvedValue([]) },
+      demandeRemboursement: { findMany: jest.fn().mockResolvedValue([]) },
+    } as unknown as PrismaService;
+    const s = new DemandesService(prisma, reglagesMock(versions), NOTIFS);
+    const { solde } = await s.mesDemandes(SALARIE);
+    expect(solde).toMatchObject({
+      regle: '2 j ouvrables par mois de service',
+      regleAVenir: 'passera à 2,5 j par mois le 01/01/2099',
+      decompte: { code: 'ouvrables', libelle: 'jours ouvrables (lundi → samedi)' },
+      posable: { aPartirDu: null, raison: null },
+    });
   });
 });

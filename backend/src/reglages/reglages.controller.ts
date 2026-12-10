@@ -1,8 +1,8 @@
-import { Body, Controller, Get, Param, Put, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { SocieteAdminOuCioGuard } from '../commun/societe-admin-ou-cio.guard';
 import { ReglagesService } from './reglages.service';
-import { GabaritDto, ValeursDto } from './reglages.dto';
+import { CongesDto, GabaritDto, MotifDto, ValeursDto } from './reglages.dto';
 
 type R = { user: { userId: string; societeId: string } };
 
@@ -31,6 +31,17 @@ export class ReglagesController {
   @Put('regles')
   regles(@Req() req: R, @Body() dto: ValeursDto) {
     return this.reglages.majValeurs(req.user.societeId, req.user.userId, 'regles', dto);
+  }
+
+  // Congés payés : nouvelle valeur datée, ou annulation d'une valeur programmée.
+  @Put('conges')
+  conges(@Req() req: R, @Body() dto: CongesDto) {
+    return this.reglages.majConges(req.user.societeId, req.user.userId, dto);
+  }
+
+  @Post('conges/versions/:id/annulation')
+  annulerConges(@Req() req: R, @Param('id', ParseUUIDPipe) id: string, @Body() dto: MotifDto) {
+    return this.reglages.annulerConges(req.user.societeId, req.user.userId, id, dto.motif);
   }
 
   @Put('objectifs')

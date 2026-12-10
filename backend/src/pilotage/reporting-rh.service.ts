@@ -3,7 +3,7 @@ import type { TypeAbsence } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReglagesService } from '../reglages/reglages.service';
 import { AlertesRhService, type TypeAlerteRh } from '../rh/alertes-rh.service';
-import { joursOuvrables } from '../rh/regles-conges';
+import { joursDecomptes, reglesFixes } from '../rh/regles-conges';
 import { salaireAu, type ChangementSource } from '../rh/regles-salaire';
 import { bornesMois, moisDe } from '../rh/regles-temps';
 import { TempsService } from '../rh/temps.service';
@@ -202,8 +202,9 @@ export class ReportingRhService {
     ];
   }
 
-  // Jours ouvrables d'absence validée tombant dans le mois, par type ; et les
-  // demandes refusées dans le mois.
+  // Jours décomptés d'absence validée tombant dans le mois, par type (chaque
+  // jour selon le type de jours en vigueur ce jour-là, comme au dépôt de la
+  // demande) ; et les demandes refusées dans le mois.
   private async absences(societeId: string, mois: string) {
     const { debut, fin } = bornesMois(mois);
     const [validees, refusees, feries] = await Promise.all([
@@ -221,9 +222,15 @@ export class ReportingRhService {
       this.reglages.joursFeries([societeId]),
     ]);
     const ferieSet = feries.get(societeId) ?? new Set<string>();
+    const regles = (await this.reglages.reglesConges([societeId])).get(societeId) ?? reglesFixes({});
     const parType = new Map<TypeAbsence, number>();
     for (const a of validees) {
-      const j = joursOuvrables(a.dateDebut > debut ? a.dateDebut : debut, a.dateFin < fin ? a.dateFin : fin, ferieSet);
+      const j = joursDecomptes(
+        a.dateDebut > debut ? a.dateDebut : debut,
+        a.dateFin < fin ? a.dateFin : fin,
+        ferieSet,
+        regles,
+      );
       parType.set(a.type, (parType.get(a.type) ?? 0) + j);
     }
     const ordre = Object.keys(LIBELLE_ABSENCE) as TypeAbsence[];
