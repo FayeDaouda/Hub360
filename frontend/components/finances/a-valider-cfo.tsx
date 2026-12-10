@@ -101,39 +101,50 @@ export function AValiderCfo({
 
   // Chaque source est facultative : sans le droit, la ligne n'apparaît pas ;
   // une panne, elle, est annoncée (jamais « tout est à jour » à tort).
-  const { enPanne, essai, siEchec, reessayer } = useSourcesFacultatives();
-  const [charge, setCharge] = useState(false);
+  const { enPanne, essai, siEchec, suivre, reessayer, chargement } = useSourcesFacultatives();
   useEffect(() => {
-    void Promise.allSettled([
+    void suivre(
       getProjets(slug)
         .then((p) => setOffres(p.filter((x) => x.statut === 'en_validation')))
         .catch(siEchec(() => setOffres([]))),
+    );
+    void suivre(
       getAbsencesAValider(slug)
         .then(setAbsences)
         .catch(siEchec(() => setAbsences([]))),
+    );
+    void suivre(
       getSalairesAValider(slug)
         .then(setSalaires)
         .catch(siEchec(() => setSalaires([]))),
+    );
+    void suivre(
       getReportingsRecus(slug)
         .then(setReportings)
         .catch(siEchec(() => setReportings([]))),
-    ]).then(() => setCharge(true));
-  }, [slug, essai, siEchec]);
+    );
+  }, [slug, essai, siEchec, suivre]);
   // Contrôle interne : avoirs à décider (CEO) et clôture du mois terminé.
   useEffect(() => {
-    getAvoirsAValider(slug)
-      .then(setAvoirs)
-      .catch(siEchec(() => setAvoirs([])));
-    getClotures(slug)
-      .then((l) => setMoisTermine(l[0] ?? null))
-      .catch(siEchec(() => setMoisTermine(null)));
-  }, [slug, version, essai, siEchec]);
+    void suivre(
+      getAvoirsAValider(slug)
+        .then(setAvoirs)
+        .catch(siEchec(() => setAvoirs([]))),
+    );
+    void suivre(
+      getClotures(slug)
+        .then((l) => setMoisTermine(l[0] ?? null))
+        .catch(siEchec(() => setMoisTermine(null))),
+    );
+  }, [slug, version, essai, siEchec, suivre]);
   // Commissions des apporteurs à payer (revue COO) : le CFO paie.
   useEffect(() => {
-    getCommissions(slug)
-      .then((l) => setCommissions(l.peutPayer ? l.lignes.filter((c) => c.statut === 'a_payer') : []))
-      .catch(siEchec(() => setCommissions([])));
-  }, [slug, versionCommissions, essai, siEchec]);
+    void suivre(
+      getCommissions(slug)
+        .then((l) => setCommissions(l.peutPayer ? l.lignes.filter((c) => c.statut === 'a_payer') : []))
+        .catch(siEchec(() => setCommissions([]))),
+    );
+  }, [slug, versionCommissions, essai, siEchec, suivre]);
 
   const tresorerie = useMemo(() => {
     const mois = new Date().toISOString().slice(0, 7);
@@ -342,11 +353,16 @@ export function AValiderCfo({
           Une partie des éléments à valider n’a pas pu être chargée : la liste peut être incomplète.
         </ErrorState>
       )}
-      {!charge ? (
-        <Skeleton size="sm" />
-      ) : elements.length === 0 ? (
-        !enPanne && (
-          <p className="dmd-note">Rien en attente : offres, factures, règlements, salaires et absences sont à jour.</p>
+      {elements.length === 0 ? (
+        // Tant qu'une source charge, rien ne permet d'affirmer que rien n'attend.
+        chargement ? (
+          <Skeleton size="sm" />
+        ) : (
+          !enPanne && (
+            <p className="dmd-note">
+              Rien en attente : offres, factures, règlements, salaires et absences sont à jour.
+            </p>
+          )
         )
       ) : (
         <ul className="at-rh-liste">

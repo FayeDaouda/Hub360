@@ -41,7 +41,8 @@ export function ChatWidget({ slug, moiId, ecriture = true }: { slug: string; moi
   // Panne de chargement (réseau, serveur) : annoncée avec « Réessayer », au
   // lieu d'une liste ou d'une conversation vide (diagnostic du 10/12/2026).
   const [panneCanaux, setPanneCanaux] = useState(false);
-  const [panneMessages, setPanneMessages] = useState(false);
+  // Quel chargement des messages a échoué : « Réessayer » rejoue celui-là.
+  const [panneMessages, setPanneMessages] = useState<'fil' | 'anciens' | null>(null);
   const [envoiEnCours, setEnvoiEnCours] = useState(false);
   const [vue, setVue] = useState<VueChat>('liste');
   const [annuaire, setAnnuaire] = useState<MembreAnnuaire[] | null>(null);
@@ -213,7 +214,7 @@ export function ChatWidget({ slug, moiId, ecriture = true }: { slug: string; moi
     setCurseur(null);
     setLectures([]);
     setMessageCible(messageId ?? null);
-    setPanneMessages(false);
+    setPanneMessages(null);
     setChargement(true);
     getLectures(slug, id)
       .then(setLectures)
@@ -223,7 +224,7 @@ export function ChatWidget({ slug, moiId, ecriture = true }: { slug: string; moi
         setMessages(p.messages);
         setCurseur(p.curseurSuivant);
       })
-      .catch(() => setPanneMessages(true))
+      .catch(() => setPanneMessages('fil'))
       .finally(() => setChargement(false));
     marquerCanalLu(slug, id).catch(() => {});
     setCanaux((cs) => cs.map((c) => (c.id === id ? { ...c, nonLus: 0 } : c)));
@@ -232,13 +233,13 @@ export function ChatWidget({ slug, moiId, ecriture = true }: { slug: string; moi
   function chargerPlus() {
     if (!canalActifId || !curseur || chargement) return;
     setChargement(true);
-    setPanneMessages(false);
+    setPanneMessages(null);
     getMessages(slug, canalActifId, curseur)
       .then((p) => {
         setMessages((ms) => [...p.messages, ...ms]);
         setCurseur(p.curseurSuivant);
       })
-      .catch(() => setPanneMessages(true))
+      .catch(() => setPanneMessages('anciens'))
       .finally(() => setChargement(false));
   }
 
@@ -303,12 +304,11 @@ export function ChatWidget({ slug, moiId, ecriture = true }: { slug: string; moi
             curseur={curseur}
             chargement={chargement}
             panneCanaux={panneCanaux}
-            panneMessages={panneMessages}
+            panneMessages={panneMessages !== null}
             onReessayerCanaux={rafraichirCanaux}
             onReessayerMessages={() => {
               if (!canalActifId) return;
-              // Messages déjà affichés : seuls les plus anciens ont échoué.
-              if (messages.length > 0) chargerPlus();
+              if (panneMessages === 'anciens') chargerPlus();
               else choisirCanal(canalActifId, messageCible ?? undefined);
             }}
             envoiEnCours={envoiEnCours}

@@ -94,34 +94,39 @@ export function ADecider({
 
   // Chaque source est facultative : sans le droit, la ligne n'apparaît pas ;
   // une panne, elle, est annoncée (jamais « tout est à jour » à tort).
-  const { enPanne, essai, siEchec, reessayer } = useSourcesFacultatives();
-  const [charge, setCharge] = useState(false);
+  const { enPanne, essai, siEchec, suivre, reessayer, chargement } = useSourcesFacultatives();
   useEffect(() => {
-    getToDecide(slug)
-      .then(setProjets)
-      .catch(siEchec(() => setProjets(VIDE)));
-  }, [slug, version, essai, siEchec]);
+    void suivre(
+      getToDecide(slug)
+        .then(setProjets)
+        .catch(siEchec(() => setProjets(VIDE))),
+    );
+  }, [slug, version, essai, siEchec, suivre]);
   useEffect(() => {
-    void Promise.allSettled([
+    void suivre(
       getReportingsRecus(slug)
         .then(setRecus)
         .catch(siEchec(() => setRecus([]))),
+    );
+    void suivre(
       getAbsencesAValider(slug)
         .then(setAbsences)
         .catch(siEchec(() => setAbsences([]))),
-      ...(dirGc
-        ? [
-            getProjets(slug)
-              .then((l) => setDossiers(l.filter((d) => !d.archive)))
-              .catch(siEchec(() => setDossiers([]))),
-            // Salariés sans cellule : le Dir. GC, qui organise les cellules, les affecte.
-            getTeamsView(slug)
-              .then((v) => setArrivants(v.salariesAAffecter))
-              .catch(siEchec(() => setArrivants([]))),
-          ]
-        : []),
-    ]).then(() => setCharge(true));
-  }, [slug, dirGc, essai, siEchec]);
+    );
+    if (dirGc) {
+      void suivre(
+        getProjets(slug)
+          .then((l) => setDossiers(l.filter((d) => !d.archive)))
+          .catch(siEchec(() => setDossiers([]))),
+      );
+      // Salariés sans cellule : le Dir. GC, qui organise les cellules, les affecte.
+      void suivre(
+        getTeamsView(slug)
+          .then((v) => setArrivants(v.salariesAAffecter))
+          .catch(siEchec(() => setArrivants([]))),
+      );
+    }
+  }, [slug, dirGc, essai, siEchec, suivre]);
 
   const aujourdhui = toIsoDay(new Date(maintenant));
   const joursAvant = (jour: string) => daysBetween(aujourdhui, jour);
@@ -349,15 +354,18 @@ export function ADecider({
           Une partie des éléments à décider n’a pas pu être chargée : la liste peut être incomplète.
         </ErrorState>
       )}
-      {!charge ? (
-        <Skeleton size="sm" />
-      ) : elements.length === 0 ? (
-        !enPanne && (
-          <p className="dmd-note">
-            {dirGc
-              ? 'Rien en attente : remises, prolongations, dossiers, absences, offres et reporting sont à jour.'
-              : 'Rien en attente : travail du Dir. GC, prolongations, TS, absences et reporting sont à jour.'}
-          </p>
+      {elements.length === 0 ? (
+        // Tant qu'une source charge, rien ne permet d'affirmer que rien n'attend.
+        chargement ? (
+          <Skeleton size="sm" />
+        ) : (
+          !enPanne && (
+            <p className="dmd-note">
+              {dirGc
+                ? 'Rien en attente : remises, prolongations, dossiers, absences, offres et reporting sont à jour.'
+                : 'Rien en attente : travail du Dir. GC, prolongations, TS, absences et reporting sont à jour.'}
+            </p>
+          )
         )
       ) : (
         <ul className="at-rh-liste">

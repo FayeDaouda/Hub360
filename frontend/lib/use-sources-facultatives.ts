@@ -16,6 +16,10 @@ export function useSourcesFacultatives() {
   const [enPanne, setEnPanne] = useState(false);
   // Incrémenté par « Réessayer » : à mettre dans les dépendances des chargements.
   const [essai, setEssai] = useState(0);
+  // Chargements en cours, toutes sources confondues : tant qu'il en reste un,
+  // l'écran ne peut pas affirmer que rien n'attend.
+  const [enCours, setEnCours] = useState(0);
+  const [demarre, setDemarre] = useState(false);
 
   // Gestionnaire d'échec d'une source : la vide toujours, et signale la panne
   // si ce n'est pas un refus attendu.
@@ -27,10 +31,17 @@ export function useSourcesFacultatives() {
     [],
   );
 
+  // Enveloppe le chargement d'une source (déjà muni de son .catch) pour le compter.
+  const suivre = useCallback(function suivre<T>(chargement: Promise<T>): Promise<T> {
+    setDemarre(true);
+    setEnCours((n) => n + 1);
+    return chargement.finally(() => setEnCours((n) => n - 1));
+  }, []);
+
   const reessayer = useCallback(() => {
     setEnPanne(false);
     setEssai((n) => n + 1);
   }, []);
 
-  return { enPanne, essai, siEchec, reessayer };
+  return { enPanne, essai, siEchec, suivre, reessayer, chargement: !demarre || enCours > 0 };
 }
