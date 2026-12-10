@@ -16,7 +16,7 @@ import {
   type StatutCrm,
   type TransitionDossier,
 } from '@/lib/types';
-import { ETAPE, formatDate, formatNumber, formatTime } from '@hub/domain';
+import { ETAPE, formatDate, formatNumber, formatTime, isLegalEntity } from '@hub/domain';
 import { CLASSE_STATUT, actionsPossibles, type ActionCrm } from '@/lib/cycle-crm';
 import { completudeFiche, getHistorique, libelleCategorie, type OffreEmise } from '@/lib/crm';
 import { DELAI_CFO_MS, DELAI_FICHE_MS } from '@/lib/couleurs-etat';
@@ -29,7 +29,6 @@ import { useSessionCourante } from '@/lib/layout-contexte';
 import { LocaliteSelect } from './localite-select';
 import { CaracteristiquesProjet } from './caracteristiques-projet';
 import { FicheApporteurSection } from './fiche-apporteur-section';
-import { estPersonneMorale } from '@/lib/nomenclature';
 import { CloseButton, Drawer } from '@/components/ui/dialog';
 import { ConfirmModal } from '@/components/ui/confirm-modal';
 import { MenuActions, type ActionMenu } from '@/components/menu-actions';
@@ -528,7 +527,7 @@ export function DetailDossierModal({
             </div>
             <p className="fiche-dossier-meta">
               <strong>{projet.client.nom}</strong> ·{' '}
-              {estPersonneMorale(projet.client.type) ? 'Personne morale' : 'Personne physique'} ·{' '}
+              {isLegalEntity(projet.client.type) ? 'Personne morale' : 'Personne physique'} ·{' '}
               {projet.localite?.nom ?? projet.localisation} · créé le {formatDate(projet.creeLe)}
             </p>
           </div>

@@ -1,6 +1,7 @@
 # ADR 0004 — Paquet partagé `@hub/domain` : une seule version des fonctions communes
 
 - Statut : accepté (27/10/2026), complété le 28/10/2026 (noms de rôles)
+  et le 10/12/2026 (profil CRM)
 - Contexte de décision : décision n° 8 du chantier de structuration
   (25/10/2026, « `packages/domain` limité aux schémas de formulaires, au
   formatage et aux constantes ») et critère de fin de S0c
@@ -111,3 +112,56 @@ le seul à mettre à jour ».
   `n1Role` des demandes).
 - Une nouvelle comparaison de rôle s'écrit avec la constante, jamais avec la
   chaîne.
+
+## Complément du 10/12/2026 — profil CRM d'une société
+
+Décision du user (lot 0 du CRM modulaire) : le profil CRM de Grey Concrete
+tient dans `packages/domain/src/crm/`, par exception au point 5.
+
+### Contexte
+
+Le CRM doit pouvoir servir d'autres sociétés : un noyau commun (clients,
+dossiers, offres, journal, droits) et, par société, un profil qui dit ce qui
+lui est propre. Les règles propres à Grey Concrete existaient en deux copies
+tenues à la main : le cycle commercial (`backend/src/crm/cycle.ts` et
+`frontend/lib/cycle-crm.ts`), les champs exigés de la fiche
+(`backend/src/crm/fiche.ts` et `frontend/lib/crm.ts`) et le code dossier
+CLIENT_LOC.AA (`backend/src/crm/nomenclature.ts` et
+`frontend/lib/nomenclature.ts`). Les deux codes dossier avaient déjà
+divergé : l'année suivait le fuseau du serveur au back, l'heure de Dakar au
+front.
+
+### Décision
+
+1. **Un type `CrmProfile`** (`crm/profile.ts`) : règles des actions du cycle
+   (statuts de départ et d'arrivée, droit exigé, commentaire obligatoire),
+   statuts où la fiche reste modifiable, rôle propriétaire des dossiers,
+   champs exigés, format du code dossier.
+2. **Un profil, `GREY_CONCRETE_CRM`** (`crm/grey-concrete.ts`), servi à
+   toutes les sociétés par `DEFAULT_CRM_PROFILE` tant qu'il est le seul. Le
+   choix par société viendra avec le profil d'une deuxième société.
+3. **Le serveur reste seul juge** : le paquet décrit les règles, le back les
+   applique (`CrmService`) et l'écran s'en sert pour n'afficher que ce qui
+   est possible. Le back et le front lisent le profil à travers des
+   adaptateurs qui gardent leurs noms (`REGLES_ACTIONS`, `champsManquants`,
+   `ACTIONS_CRM`, `completudeFiche`).
+4. **Statuts alignés** : `CRM_STATUSES` doit rester identique à
+   l'énumération Prisma `StatutCrm` ; `backend/src/crm/cycle.ts` le vérifie
+   à la compilation.
+5. **Le code dossier suit l'heure de Dakar** des deux côtés (`yearOf`).
+
+### Hors profil (lots suivants)
+
+Encore propres à Grey Concrete et figés : les statuts et les listes du
+dossier (énumérations Prisma), les colonnes du dossier (surface du terrain,
+planches, standing, gamme), la Fiche Programme, les familles du catalogue lues
+par l'offre et la facturation (CO, PC, IM, SU, EX, TS), les parts F1/F2/F3,
+les CGV et les annexes de contrat. Ils passeront dans le profil, ou en base
+par société, quand une deuxième société aura un CRM.
+
+### Conséquences
+
+- Changer une règle du cycle, un champ exigé ou le format du code : modifier
+  le profil, recompiler le paquet ; le back et le front suivent ensemble.
+- Une nouvelle règle propre à une société s'ajoute au type `CrmProfile`, pas
+  dans le noyau.

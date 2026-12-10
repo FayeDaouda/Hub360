@@ -2,7 +2,7 @@
   "name": "@hub/domain",
   "version": "0.1.0",
   "private": true,
-  "description": "Fonctions communes au front et au back : dates (heure de Dakar), montants, texte. Pas de règle métier : elles sont calculées au back.",
+  "description": "Fonctions communes au front et au back : dates (heure de Dakar), montants, texte, noms de rôles, profil CRM des sociétés (ADR 0004). Le serveur reste seul juge des règles.",
   "engines": {
     "node": "24.x"
   },

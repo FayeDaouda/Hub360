@@ -1,4 +1,5 @@
-import { stripAccents } from '@hub/domain';
+import { yearOf } from '../dates';
+import { stripAccents } from '../text';
 // Nomenclature du code dossier / projet — règle Grey Concrete v2, validée
 // (étape B de l'intégration CRM, sept. 2026).
 //
@@ -23,9 +24,10 @@ import { stripAccents } from '@hub/domain';
 //              SCI Les Filaos · Almadies              → FIL_ALM.26
 //              2ᵉ dossier identique                   → DFS_ALM.26-2
 //
-// MIROIR de frontend/lib/nomenclature.ts — garder les deux fichiers
-// identiques (l'aperçu du code côté formulaire). `codeAvecVariante` sert
-// aux deux : côté serveur avec les codes pris en base.
+// Une seule version pour le serveur (code enregistré, `codeWithVariant` avec
+// les codes pris en base) et pour l'écran (aperçu dans le formulaire). Fait
+// partie du profil CRM Grey Concrete (./grey-concrete.ts). L'année est celle
+// de Dakar (`yearOf`), des deux côtés.
 
 // Découpe un nom en mots : sépare sur espaces, tirets, apostrophes et points,
 // retire les accents, jette les vides.
@@ -57,13 +59,13 @@ const MOTS_IGNORES = new Set([
 
 // Sigle tel qu'il est stocké et utilisé : majuscules, lettres et chiffres
 // seulement (« S.N.F » → SNF, « Téranga » → TERANGA). Chaîne vide si rien.
-export function normaliserSigle(sigle: string): string {
+export function normalizeAcronym(sigle: string): string {
   return stripAccents(sigle)
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, '');
 }
 
-export function estPersonneMorale(type: string): boolean {
+export function isLegalEntity(type: string): boolean {
   return type !== 'particulier';
 }
 
@@ -132,10 +134,10 @@ function segmentRaisonSociale(nom: string): string {
 
 // Segment CLIENT. Chaîne vide si le nom manque — l'appelant décide quoi en
 // faire (l'aperçu de la modale affiche « ??? » à sa place).
-export function segmentClient(client: { nom: string; type: string; sigle?: string | null }): string {
-  if (estPersonneMorale(client.type)) {
+export function clientSegment(client: { nom: string; type: string; sigle?: string | null }): string {
+  if (isLegalEntity(client.type)) {
     // Client antérieur à la maquette : son sigle reste son segment.
-    return normaliserSigle(client.sigle ?? '') || segmentRaisonSociale(client.nom);
+    return normalizeAcronym(client.sigle ?? '') || segmentRaisonSociale(client.nom);
   }
   const tous = mots(client.nom);
   const utiles = tous.filter((m) => !MOTS_IGNORES.has(m.toLowerCase()));
@@ -146,19 +148,19 @@ export function segmentClient(client: { nom: string; type: string; sigle?: strin
 
 // Code de base (sans suffixe de doublon). Chaîne vide si une information
 // manque : le formulaire n'affiche pas d'aperçu, le serveur refuse (400).
-export function genererCodeDossier(
+export function generateDossierCode(
   client: { nom: string; type: string; sigle?: string | null },
   codeLocalite: string,
   date: Date = new Date(),
 ): string {
-  const segClient = segmentClient(client);
+  const segClient = clientSegment(client);
   if (!segClient || !codeLocalite) return '';
-  const aa = String(date.getFullYear()).slice(-2);
+  const aa = String(yearOf(date)).slice(-2);
   return `${segClient}_${codeLocalite}.${aa}`;
 }
 
 // Ajoute « -2 », « -3 »… tant que `base` (ou une variante) est déjà pris.
-export function codeAvecVariante(base: string, pris: Set<string>): string {
+export function codeWithVariant(base: string, pris: Set<string>): string {
   if (!pris.has(base)) return base;
   let n = 2;
   while (pris.has(`${base}-${n}`)) n++;

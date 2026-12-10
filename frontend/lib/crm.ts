@@ -1,3 +1,4 @@
+import { DEFAULT_CRM_PROFILE, sheetCompleteness } from '@hub/domain';
 import type {
   ApporteurSaisi,
   Client,
@@ -158,11 +159,6 @@ export function changerProprietaire(slug: string, id: string, proprietaireId: st
   });
 }
 
-// Complétude d'une fiche (registre CRM, maquette du boss) : les 9 champs —
-// code, catégorie, localisation (rattachée au référentiel), surface du
-// terrain, n° de planches, client, standing, gamme, programme (le type de
-// projet a laissé place, le 09/11/2026, à la forme bâtie du programme). Les libellés
-// manquants alimentent le rappel « il manque … » de la fiche.
 // Catégorie affichée (maquette) : « Développement » = promotion interne ;
 // null = « À choisir » (lead créé sans catégorie).
 export function libelleCategorie(p: Projet): string | null {
@@ -171,18 +167,11 @@ export function libelleCategorie(p: Projet): string | null {
   return p.categorie ? CATEGORIES[p.categorie] : null;
 }
 
+// Complétude d'une fiche (registre CRM) : les champs exigés viennent du
+// profil CRM de la société (packages/domain/src/crm/grey-concrete.ts), le
+// même que celui du serveur. Les libellés manquants alimentent le rappel
+// « il manque … » de la fiche.
 export function completudeFiche(p: Projet): { faits: number; total: number; manquants: string[] } {
-  const champs: [string, boolean][] = [
-    ['code projet', !!p.code],
-    ['catégorie', !!p.categorie],
-    ['localisation', !!p.localite],
-    ['surface du terrain', p.surfaceTerrain > 0],
-    ['n° de planches', p.nbPlanches > 0],
-    ['client', !!p.client],
-    ['standing', !!p.standing],
-    ['gamme', !!p.gamme],
-    ['programme', !!p.programme.trim()],
-  ];
-  const manquants = champs.filter(([, ok]) => !ok).map(([nom]) => nom);
-  return { faits: champs.length - manquants.length, total: champs.length, manquants };
+  const { done, total, missing } = sheetCompleteness(DEFAULT_CRM_PROFILE, p);
+  return { faits: done, total, manquants: missing };
 }

@@ -11,10 +11,9 @@ import {
   versApporteurSaisi,
   type SaisieApporteur,
 } from './fiche-apporteur-champs';
-import { segmentClient } from '@/lib/nomenclature';
+import { clientSegment, yearOf } from '@hub/domain';
 import type { Client, Localite, NouveauProjetPayload, Personne, Projet, TypeClient } from '@/lib/types';
 import { Modal, ModalHeader } from '@/components/ui/dialog';
-import { yearOf } from '@hub/domain';
 import { FieldError } from '@/components/ui/field';
 
 const NOUVEAU_CLIENT = '__nouveau__';
@@ -55,9 +54,9 @@ export function NouveauProjetModal({ slug, clients, localites, proprietaires, on
   // Aperçu du code, segment par segment (« ??? » tant qu'il manque) — le
   // -2/-3 éventuel est tranché par le serveur, qui connaît les codes pris.
   const segment = clientNouveau
-    ? segmentClient({ nom, type: typeNouveau })
+    ? clientSegment({ nom, type: typeNouveau })
     : clientExistant
-      ? segmentClient(clientExistant)
+      ? clientSegment(clientExistant)
       : '';
   const code = `${segment || '???'}_${localite?.code ?? '???'}.${String(yearOf()).slice(-2)}`;
 

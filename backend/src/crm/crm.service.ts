@@ -29,7 +29,6 @@ import {
 } from './fiche-figee';
 import { ApporteurDto, CreerDossierDto, ModifierFicheDto } from './dto';
 import { motifFicheIncomplete } from './fiche';
-import { codeAvecVariante, genererCodeDossier } from './nomenclature';
 import {
   ErreurFicheProgramme,
   normaliserFiche,
@@ -37,7 +36,17 @@ import {
   resume,
   type FicheProgramme,
 } from './fiche-programme';
-import { formatAmount, formatDate, RIGHT_LABELS, ROLE_CEO, todayIso, type Right, toIsoDay } from '@hub/domain';
+import {
+  codeWithVariant,
+  DEFAULT_CRM_PROFILE,
+  formatAmount,
+  formatDate,
+  RIGHT_LABELS,
+  ROLE_CEO,
+  todayIso,
+  type Right,
+  toIsoDay,
+} from '@hub/domain';
 
 // Qui agit : l'utilisateur connecté et ses droits par étape (relus à chaque requête).
 export type Acteur = {
@@ -487,17 +496,17 @@ export class CrmService {
     if (!dossier) throw new NotFoundException('Dossier introuvable');
     exigerNonArchive(dossier);
 
-    if (!aLaPermission(acteur.permissions, regle.module, regle.niveau)) {
+    if (!aLaPermission(acteur.permissions, regle.module, regle.level)) {
       throw new ForbiddenException(
-        `Action « ${action} » : il faut le droit ${RIGHT_LABELS[regle.niveau as Right]} sur « ${regle.module} ».`,
+        `Action « ${action} » : il faut le droit ${RIGHT_LABELS[regle.level as Right]} sur « ${regle.module} ».`,
       );
     }
     // Validation de l'offre : au-delà du seuil de contresignature, le CEO seul
     // (ou son délégataire) ; en deçà, pas le CEO.
-    if (regle.module === 'finances_devis' && regle.niveau === 'validation') {
+    if (regle.module === 'finances_devis' && regle.level === 'validation') {
       await this.seuilCeo.verifierOffreDossier(acteur, societeId, id);
     }
-    if (!regle.de.includes(dossier.statut)) {
+    if (!regle.from.includes(dossier.statut)) {
       throw new ConflictException(`Action « ${action} » impossible depuis le statut « ${dossier.statut} ».`);
     }
     // La fiche se verrouille à la soumission : incomplète, elle le resterait.
@@ -509,7 +518,7 @@ export class CrmService {
       throw new ConflictException('L’Onboard se fait à l’acceptation de l’offre par le client.');
     }
     const commentaire = commentaireSaisi?.trim() || null;
-    if (regle.commentaireObligatoire && !commentaire) {
+    if (regle.commentRequired && !commentaire) {
       throw new BadRequestException(
         action === 'perdre'
           ? 'Le motif est obligatoire pour déclarer un dossier perdu.'
@@ -524,13 +533,13 @@ export class CrmService {
     const basculer = async (tx: Prisma.TransactionClient) => {
       const { count } = await tx.dossierCrm.updateMany({
         where: { id, statut: dossier.statut },
-        data: { statut: regle.vers },
+        data: { statut: regle.to },
       });
       if (count === 0) {
         throw new ConflictException('Le dossier vient de changer de statut — recharge la page.');
       }
       await tx.dossierCrmTransition.create({
-        data: { dossierId: id, de: dossier.statut, vers: regle.vers, parId: acteur.userId, commentaire },
+        data: { dossierId: id, de: dossier.statut, vers: regle.to, parId: acteur.userId, commentaire },
       });
     };
     const opts = this.optsFormat(acteur);
@@ -782,7 +791,7 @@ export class CrmService {
   }
 
   // Code du dossier, toujours généré (jamais saisi) selon la nomenclature
-  // Grey Concrete CLIENT_LOC.AA, suffixe -2/-3… en cas de doublon dans la
+  // Format du profil CRM (Grey Concrete : CLIENT_LOC.AA), suffixe -2/-3… en cas de doublon dans la
   // société.
   private async resoudreCode(
     tx: Prisma.TransactionClient,
@@ -790,7 +799,7 @@ export class CrmService {
     client: { nom: string; type: string; sigle: string | null },
     codeLocalite: string,
   ): Promise<string> {
-    const base = genererCodeDossier(client, codeLocalite);
+    const base = DEFAULT_CRM_PROFILE.dossierCode(client, codeLocalite);
     if (!base) {
       throw new BadRequestException('Impossible de générer le code : nom du client manquant.');
     }
@@ -802,7 +811,7 @@ export class CrmService {
         })
       ).map((d) => d.code),
     );
-    return codeAvecVariante(base, pris);
+    return codeWithVariant(base, pris);
   }
 }
 

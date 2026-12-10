@@ -8,3 +8,4 @@ export * from './notifications';
 export * from './offres';
 export * from './agenda';
 export * from './recurrence';
+export * from './crm';
