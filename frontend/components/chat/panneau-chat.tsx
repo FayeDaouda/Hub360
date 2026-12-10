@@ -15,6 +15,7 @@ import { SaisieChat } from './saisie-chat';
 // fiche du groupe ouvert (01/11/2026).
 export type VueChat = 'liste' | 'annuaire' | 'nouveau-groupe' | 'infos';
 import { formatTime } from '@hub/domain';
+import { ErrorState } from '@/components/ui/feedback';
 
 type Props = {
   slug: string;
@@ -26,6 +27,11 @@ type Props = {
   messages: MessageChat[];
   curseur: string | null;
   chargement: boolean;
+  // Chargement en échec : annoncé avec « Réessayer » (jamais une liste vide).
+  panneCanaux: boolean;
+  panneMessages: boolean;
+  onReessayerCanaux: () => void;
+  onReessayerMessages: () => void;
   envoiEnCours: boolean;
   vue: VueChat;
   annuaire: MembreAnnuaire[] | null;
@@ -75,6 +81,10 @@ export function PanneauChat({
   messages,
   curseur,
   chargement,
+  panneCanaux,
+  panneMessages,
+  onReessayerCanaux,
+  onReessayerMessages,
   envoiEnCours,
   vue,
   annuaire,
@@ -282,30 +292,33 @@ export function PanneauChat({
             />
           ) : (
             <ul className="pchat-liste">
-              {canaux.length === 0 ? (
-                <li className="pchat-vide">Aucun canal.</li>
-              ) : (
-                canaux.map((c) => (
-                  <li key={c.id}>
-                    <button type="button" className="pchat-canal" onClick={() => onChoisirCanal(c.id)}>
-                      <span className={`pchat-canal-pastille pchat-canal-pastille--${c.type}`} aria-hidden>
-                        {c.type === 'direct' ? (
-                          c.nom.charAt(0)
-                        ) : c.type === 'groupe' ? (
-                          <UsersRound size={15} />
-                        ) : c.type === 'projet' ? (
-                          <Briefcase size={15} />
-                        ) : (
-                          '#'
-                        )}
-                      </span>
-                      <span className="pchat-canal-nom">{c.nom}</span>
-                      {c.dernierMessageLe && <span className="pchat-canal-quand">{heure(c.dernierMessageLe)}</span>}
-                      {c.nonLus > 0 && <span className="pchat-canal-badge">{c.nonLus}</span>}
-                    </button>
-                  </li>
-                ))
+              {panneCanaux && (
+                <li>
+                  <ErrorState onRetry={onReessayerCanaux}>Les conversations n’ont pas pu être chargées.</ErrorState>
+                </li>
               )}
+              {canaux.length === 0
+                ? !panneCanaux && <li className="pchat-vide">Aucun canal.</li>
+                : canaux.map((c) => (
+                    <li key={c.id}>
+                      <button type="button" className="pchat-canal" onClick={() => onChoisirCanal(c.id)}>
+                        <span className={`pchat-canal-pastille pchat-canal-pastille--${c.type}`} aria-hidden>
+                          {c.type === 'direct' ? (
+                            c.nom.charAt(0)
+                          ) : c.type === 'groupe' ? (
+                            <UsersRound size={15} />
+                          ) : c.type === 'projet' ? (
+                            <Briefcase size={15} />
+                          ) : (
+                            '#'
+                          )}
+                        </span>
+                        <span className="pchat-canal-nom">{c.nom}</span>
+                        {c.dernierMessageLe && <span className="pchat-canal-quand">{heure(c.dernierMessageLe)}</span>}
+                        {c.nonLus > 0 && <span className="pchat-canal-badge">{c.nonLus}</span>}
+                      </button>
+                    </li>
+                  ))}
             </ul>
           )}
         </>
@@ -317,8 +330,11 @@ export function PanneauChat({
                 {chargement ? 'Chargement…' : 'Messages plus anciens'}
               </button>
             )}
+            {panneMessages && (
+              <ErrorState onRetry={onReessayerMessages}>Les messages n’ont pas pu être chargés.</ErrorState>
+            )}
             {messages.length === 0 && !chargement ? (
-              <p className="pchat-vide">Aucun message. Lance la conversation.</p>
+              !panneMessages && <p className="pchat-vide">Aucun message. Lance la conversation.</p>
             ) : (
               <FilMessages
                 slug={slug}

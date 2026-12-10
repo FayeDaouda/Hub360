@@ -39,6 +39,8 @@ import { getSalairesAValider, LIBELLE_MOTIF_SALAIRE, type SalaireAValider } from
 import { contresigneAffaire, useContresignature } from '@/lib/seuil-ceo';
 import type { BureauARegler, DemandeAbsence, FactureCentrale, Projet } from '@/lib/types';
 import { Pill } from '@/components/ui/pill';
+import { ErrorState, Skeleton } from '@/components/ui/feedback';
+import { useSourcesFacultatives } from '@/lib/use-sources-facultatives';
 
 type Ton = 'risque' | 'attention' | 'info' | 'neutre';
 type Element = {
@@ -97,36 +99,41 @@ export function AValiderCfo({
   const [tout, setTout] = useState(false);
   const [maintenant] = useState(() => Date.now());
 
-  // Chaque source est facultative : sans le droit, la ligne n'apparaît pas.
+  // Chaque source est facultative : sans le droit, la ligne n'apparaît pas ;
+  // une panne, elle, est annoncée (jamais « tout est à jour » à tort).
+  const { enPanne, essai, siEchec, reessayer } = useSourcesFacultatives();
+  const [charge, setCharge] = useState(false);
   useEffect(() => {
-    getProjets(slug)
-      .then((p) => setOffres(p.filter((x) => x.statut === 'en_validation')))
-      .catch(() => setOffres([]));
-    getAbsencesAValider(slug)
-      .then(setAbsences)
-      .catch(() => setAbsences([]));
-    getSalairesAValider(slug)
-      .then(setSalaires)
-      .catch(() => setSalaires([]));
-    getReportingsRecus(slug)
-      .then(setReportings)
-      .catch(() => setReportings([]));
-  }, [slug]);
+    void Promise.allSettled([
+      getProjets(slug)
+        .then((p) => setOffres(p.filter((x) => x.statut === 'en_validation')))
+        .catch(siEchec(() => setOffres([]))),
+      getAbsencesAValider(slug)
+        .then(setAbsences)
+        .catch(siEchec(() => setAbsences([]))),
+      getSalairesAValider(slug)
+        .then(setSalaires)
+        .catch(siEchec(() => setSalaires([]))),
+      getReportingsRecus(slug)
+        .then(setReportings)
+        .catch(siEchec(() => setReportings([]))),
+    ]).then(() => setCharge(true));
+  }, [slug, essai, siEchec]);
   // Contrôle interne : avoirs à décider (CEO) et clôture du mois terminé.
   useEffect(() => {
     getAvoirsAValider(slug)
       .then(setAvoirs)
-      .catch(() => setAvoirs([]));
+      .catch(siEchec(() => setAvoirs([])));
     getClotures(slug)
       .then((l) => setMoisTermine(l[0] ?? null))
-      .catch(() => setMoisTermine(null));
-  }, [slug, version]);
+      .catch(siEchec(() => setMoisTermine(null)));
+  }, [slug, version, essai, siEchec]);
   // Commissions des apporteurs à payer (revue COO) : le CFO paie.
   useEffect(() => {
     getCommissions(slug)
       .then((l) => setCommissions(l.peutPayer ? l.lignes.filter((c) => c.statut === 'a_payer') : []))
-      .catch(() => setCommissions([]));
-  }, [slug, versionCommissions]);
+      .catch(siEchec(() => setCommissions([])));
+  }, [slug, versionCommissions, essai, siEchec]);
 
   const tresorerie = useMemo(() => {
     const mois = new Date().toISOString().slice(0, 7);
@@ -330,8 +337,17 @@ export function AValiderCfo({
         </h2>
         {urgents > 0 && <Pill tone="risque">{urgents} en retard</Pill>}
       </div>
-      {elements.length === 0 ? (
-        <p className="dmd-note">Rien en attente : offres, factures, règlements, salaires et absences sont à jour.</p>
+      {enPanne && (
+        <ErrorState onRetry={reessayer}>
+          Une partie des éléments à valider n’a pas pu être chargée : la liste peut être incomplète.
+        </ErrorState>
+      )}
+      {!charge ? (
+        <Skeleton size="sm" />
+      ) : elements.length === 0 ? (
+        !enPanne && (
+          <p className="dmd-note">Rien en attente : offres, factures, règlements, salaires et absences sont à jour.</p>
+        )
       ) : (
         <ul className="at-rh-liste">
           {visibles.map((e) => (
