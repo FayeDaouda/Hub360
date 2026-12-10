@@ -85,7 +85,7 @@ export function Reglages({ slug }: { slug: string }) {
   const lienAdministration = donnees.disponible && section !== 'administration' && (
     <p className="reg-pied">
       <button type="button" className="lien-inline" onClick={() => choisir('administration')}>
-        Autres paramètres : rôles, localités, contrats
+        Autres paramètres : rôles, localités, listes du CRM, contrats
       </button>
     </p>
   );
@@ -97,7 +97,7 @@ export function Reglages({ slug }: { slug: string }) {
         <EmptyState>
           Pas encore de gabarit ni de règles définis pour cette société : seule l’administration est disponible.
         </EmptyState>
-        <Administration slug={slug} />
+        <Administration slug={slug} onModifie={charger} />
       </>
     );
   }
@@ -204,7 +204,7 @@ export function Reglages({ slug }: { slug: string }) {
       {section === 'signalements' && (
         <SignalementsPanel slug={slug} signalements={signalements} onMaj={setSignalements} />
       )}
-      {section === 'administration' && <Administration slug={slug} />}
+      {section === 'administration' && <Administration slug={slug} onModifie={charger} />}
       {lienAdministration}
     </>
   );

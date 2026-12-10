@@ -9,6 +9,7 @@ import { CommissionsController } from './commissions.controller';
 import { CommissionsService } from './commissions.service';
 import { CrmService } from './crm.service';
 import { CrmController } from './crm.controller';
+import { ListesCrmController } from './listes-crm.controller';
 import { ListesCrmService } from './listes-crm.service';
 import { OnboardingModule } from './onboarding.module';
 
@@ -19,7 +20,7 @@ import { OnboardingModule } from './onboarding.module';
 @Module({
   imports: [DevisModule, ProjetsModule, NotificationsModule, FinancesModule, AuthModule, OnboardingModule],
   providers: [CrmService, CommercialService, CommissionsService, ListesCrmService],
-  controllers: [CrmController, CommissionsController],
+  controllers: [CrmController, CommissionsController, ListesCrmController],
   // Déblocages de l'Administrateur HUB (Onboard d'une offre acceptée en attente).
   exports: [CrmService],
 })

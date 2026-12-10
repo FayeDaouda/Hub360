@@ -70,3 +70,25 @@ export function valeursProposees(listes: ListesCrm | null, liste: ListeCrm, actu
   }
   return proposees;
 }
+
+// --- Réglages › Administration (CIO et Administrateur HUB) -----------------
+//   GET /api/societes/:slug/listes-crm
+//   PUT /api/societes/:slug/listes-crm/:liste   { motif, valeurs }
+// `valeurs` : la liste entière dans l'ordre voulu ; sans `cle`, une nouvelle
+// valeur (clé tirée du libellé par le serveur). Une valeur ne se supprime
+// pas, elle s'archive. `attendu` : la liste telle que l'écran l'a chargée ;
+// si elle a changé depuis, le serveur refuse (409).
+export type ValeurListeSaisie = { cle?: string; libelle: string; archivee: boolean };
+export type ValeurListeAttendue = { cle: string; libelle: string; archivee: boolean };
+
+export function getListesCrmReglages(slug: string): Promise<ListesCrm> {
+  return apiSociete<ListesCrm>(slug, '/listes-crm');
+}
+
+export function majListeCrm(
+  slug: string,
+  liste: ListeCrm,
+  corps: { motif: string; attendu: ValeurListeAttendue[]; valeurs: ValeurListeSaisie[] },
+): Promise<ListesCrm> {
+  return apiSociete<ListesCrm>(slug, `/listes-crm/${liste}`, { method: 'PUT', body: corps });
+}

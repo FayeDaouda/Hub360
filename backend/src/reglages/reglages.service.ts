@@ -84,7 +84,9 @@ export class ReglagesService {
   async journal(societeId: string) {
     const lignes = await this.prisma.journalReglage.findMany({
       where: { societeId },
-      orderBy: { createdAt: 'desc' },
+      // À heure égale (lignes d'un même enregistrement), l'ordre d'écriture
+      // (ADR 0002).
+      orderBy: [{ createdAt: 'desc' }, { ordreJournal: 'desc' }],
       take: 500,
       select: { id: true, lot: true, section: true, libelle: true, motif: true, parId: true, createdAt: true },
     });
