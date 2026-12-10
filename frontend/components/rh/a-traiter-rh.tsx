@@ -65,7 +65,7 @@ const INTEGRATION_J = 7; // points d'intégration de la semaine
 // « À traiter aujourd'hui » (revue RH 20/10/2026) : en tête de la page RH,
 // trié par urgence — demandes (les plus anciennes d'abord), écarts de feuille
 // de temps, points d'intégration de la semaine, fins de contrat, feuilles à
-// contrôler, dossiers incomplets. Même principe que « Mes tâches ».
+// contrôler, dossiers sans date d’entrée, dossiers incomplets. Même principe que « Mes tâches ».
 export function ATraiterRh({
   slug,
   donnees,
@@ -319,13 +319,31 @@ export function ATraiterRh({
       ouvrir: () => onOuvrir('temps'),
     });
   }
-  // 6. Dossiers incomplets : une ligne de synthèse.
+  // 6. Dossiers sans date d'entrée (10/12/2026) : ni solde de congés ni
+  // congé payé possible. Jamais déduite : la RH la saisit dans le dossier.
+  const sansEntree = dossiers.filter((x) => !x.dateEntree);
+  if (sansEntree.length) {
+    const seul = sansEntree.length === 1 ? sansEntree[0] : undefined;
+    elements.push({
+      cle: 'sans-entree',
+      groupe: 6,
+      tri: '0',
+      icone: CalendarClock,
+      action: seul ? 'Ouvrir' : 'Voir',
+      titre: seul ? `${nom(seul)} : date d’entrée à renseigner` : `${sansEntree.length} dossiers sans date d’entrée`,
+      detail: 'aucun solde de congés ni congé payé possible tant qu’elle manque',
+      quand: '',
+      ton: 'attention',
+      ouvrir: () => onOuvrir('personnel', seul ? { dossier: seul } : { filtre: 'incomplets' }),
+    });
+  }
+  // 7. Dossiers incomplets : une ligne de synthèse.
   const incomplets = dossiers.filter((x) => x.completude.pourcentage < 100).length;
   if (incomplets) {
     elements.push({
       cle: 'incomplets',
       groupe: 6,
-      tri: '',
+      tri: '1',
       icone: FileWarning,
       action: 'Voir',
       titre: `${plural(incomplets, 'dossier')} incomplet${incomplets > 1 ? 's' : ''}`,

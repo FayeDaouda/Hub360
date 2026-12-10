@@ -7,6 +7,8 @@ import { formatDate, formatNumber } from '@hub/domain';
 //   PUT …/reglages/gabarits/:code     { depuis, motif, changements } → nouvelle version
 //   PUT …/reglages/regles             { motif, valeurs }
 //   PUT …/reglages/objectifs          { motif, valeurs }
+//   PUT …/reglages/conges             { motif, effetLe, valeurs } (date d'effet)
+//   POST …/reglages/conges/versions/:id/annulation   { motif }
 // Miroir de backend/src/reglages/gabarit.ts et definitions.ts.
 
 export type Fenetre = { debut: number; fin: number };
@@ -53,6 +55,7 @@ export type GabaritEnService = {
 
 export type TypeValeur =
   | { type: 'entier'; min: number; max: number; unite?: string }
+  | { type: 'decimal'; min: number; max: number; unite?: string }
   | { type: 'parts'; cles: string[] }
   | { type: 'heures'; cles: string[] }
   | { type: 'choix'; options: { valeur: string; libelle: string; enService?: string }[] }
@@ -70,9 +73,55 @@ export type Reglage = {
   enService: unknown;
 };
 
+// Congés payés (10/12/2026) : valeurs versionnées, chacune avec sa date
+// d'effet (1er d'un mois). `depuisLe` null = depuis l'origine. `versions` :
+// toutes les versions actives (effetLe null = depuis l'origine), pour la
+// valeur en vigueur à une date donnée (valeurCongesAu).
+export type ValeurProgrammee = { id: string; valeur: unknown; effetLe: string; motif: string };
+export type VersionConges = { id: string; valeur: unknown; effetLe: string | null };
+export type ReglageConges = {
+  cle: string;
+  libelle: string;
+  valeur: TypeValeur;
+  aide: string;
+  appliquee: boolean;
+  source: string | null;
+  alerteSous: { valeur: number; message: string } | null;
+  enService: unknown;
+  depuisLe: string | null;
+  defaut: unknown;
+  versions: VersionConges[];
+  programmees: ValeurProgrammee[];
+};
+
+// Version en vigueur à `date` : la plus récente dont la date d'effet est
+// passée ; « depuis l'origine » avant toute version datée. Même règle que
+// versionAu côté serveur (backend/src/rh/regles-conges.ts).
+export function versionCongesAu(r: Pick<ReglageConges, 'versions'>, date: string): VersionConges | null {
+  return (
+    [...r.versions]
+      .filter((v) => (v.effetLe ?? '') <= date)
+      .sort((a, b) => (a.effetLe ?? '').localeCompare(b.effetLe ?? ''))
+      .pop() ?? null
+  );
+}
+export const valeurCongesAu = (r: Pick<ReglageConges, 'versions' | 'defaut'>, date: string): unknown => {
+  const v = versionCongesAu(r, date);
+  return v ? v.valeur : r.defaut;
+};
+
+// Sans gabarit (sociétés autres que Grey Concrete) : jours fériés et congés
+// payés seulement, communs à toutes les sociétés.
 export type Reglages =
-  | { disponible: false }
-  | { disponible: true; gabarits: GabaritEnService[]; regles: Reglage[]; objectifs: Reglage[]; modifications: number };
+  | { disponible: false; regles: Reglage[]; conges: ReglageConges[]; modifications: number }
+  | {
+      disponible: true;
+      gabarits: GabaritEnService[];
+      regles: Reglage[];
+      objectifs: Reglage[];
+      conges: ReglageConges[];
+      modifications: number;
+    };
 
 // « visa » (tâche) : 1 = visa DPLG exigé, 0 = non.
 export type Changement = {
@@ -122,6 +171,13 @@ export const enregistrerValeurs = (
   corps: { motif: string; valeurs: Record<string, unknown> },
 ) => apiSociete<Reglages>(slug, `/reglages/${section}`, { method: 'PUT', body: corps });
 
+export const enregistrerConges = (
+  slug: string,
+  corps: { motif: string; effetLe: string; valeurs: Record<string, unknown> },
+) => apiSociete<Reglages>(slug, '/reglages/conges', { method: 'PUT', body: corps });
+export const annulerConges = (slug: string, id: string, motif: string) =>
+  apiSociete<Reglages>(slug, `/reglages/conges/versions/${id}/annulation`, { method: 'POST', body: { motif } });
+
 export const libelleVersion = (numero: number) => `bêta 1.${numero}`;
 
 // Valeur « en service », lisible (même rendu que le journal côté serveur).
@@ -140,6 +196,7 @@ export function afficher(r: Pick<Reglage, 'valeur'>, v: unknown): string {
   if (t.type === 'pourcentage') return `${v} %`;
   // Budget atelier : heures et jours ouvrés (8 h), comme la maquette.
   if (t.type === 'entier' && t.unite === 'h') return `${formatNumber(Number(v))} h (${Number(v) / 8} jours ouvrés)`;
-  if (t.type === 'entier' && t.unite) return `${formatNumber(Number(v))} ${t.unite}`;
+  if ((t.type === 'entier' || t.type === 'decimal') && t.unite) return `${formatNumber(Number(v))} ${t.unite}`;
+  if (t.type === 'decimal') return formatNumber(Number(v));
   return String(v);
 }

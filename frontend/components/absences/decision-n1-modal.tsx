@@ -4,9 +4,15 @@ import { useEffect, useState } from 'react';
 import { CalendarCheck, CalendarPlus, Hourglass, Plane } from 'lucide-react';
 import { ApiError } from '@/lib/client-api';
 import { CalendrierCellule } from './calendrier-cellule';
-import { deciderAbsence, getPreparationDecision, LIBELLE_MOTIF_REFUS, LIBELLE_TYPE_ABSENCE } from '@/lib/demandes';
+import {
+  deciderAbsence,
+  getPreparationDecision,
+  joursDemande,
+  LIBELLE_MOTIF_REFUS,
+  LIBELLE_TYPE_ABSENCE,
+} from '@/lib/demandes';
 import type { DecisionN1, MotifRefusAbsence, PreparationDecision, SoldeConges } from '@/lib/types';
-import { formatDate } from '@hub/domain';
+import { formatDate, formatNumber, todayIso } from '@hub/domain';
 import { CloseButton, Modal } from '@/components/ui/dialog';
 import { Field, FieldError } from '@/components/ui/field';
 import { KpiStrip } from '@/components/ui/kpi';
@@ -125,8 +131,8 @@ export function DecisionN1Formulaire({
         ) : (
           <>
             <p>
-              <strong>{LIBELLE_TYPE_ABSENCE[d!.type]}</strong> · {d!.jours} j ouvrables · du {formatDate(d!.dateDebut)}{' '}
-              au {formatDate(d!.dateFin)}
+              <strong>{LIBELLE_TYPE_ABSENCE[d!.type]}</strong> · {joursDemande(d!)} · du {formatDate(d!.dateDebut)} au{' '}
+              {formatDate(d!.dateFin)}
               {d!.commentaire && <span className="cell-sub"> — « {d!.commentaire} »</span>}
             </p>
             {prep.solde && <SoldeDemandeur solde={prep.solde} />}
@@ -271,36 +277,54 @@ export function DecisionN1Formulaire({
 // Jours restants du demandeur, comme il les voit dans Mon espace : la demande
 // en cours est déjà déduite (« en attente »).
 function SoldeDemandeur({ solde }: { solde: SoldeConges }) {
+  // Délai de pose : le N+1 voit d'emblée à partir de quand un congé payé
+  // peut commencer (le serveur refuse d'autres dates proposées plus tôt).
+  const { aPartirDu, raison } = solde.posable;
+  const pose =
+    raison === 'sans_entree'
+      ? 'Date d’entrée non renseignée : aucun congé payé posable pour l’instant (voir la RH).'
+      : aPartirDu && aPartirDu > todayIso()
+        ? `Congés payés posables à partir du ${formatDate(aPartirDu)}${raison === 'douze_mois' ? ' (12 mois de service)' : ' (après la période d’essai)'}.`
+        : null;
   return (
-    <KpiStrip
-      compact
-      tiles={[
-        {
-          id: 'restant',
-          label: 'Restant',
-          value: `${solde.disponible} j`,
-          hint: solde.enAttente
-            ? `${solde.enAttente} j en attente déjà déduits, cette demande comprise`
-            : 'à poser cette année',
-          icon: Plane,
-          state: solde.disponible < 0 ? 'risque' : undefined,
-        },
-        {
-          id: 'acquis',
-          label: `Acquis ${solde.annee}`,
-          value: `${solde.acquis} j`,
-          hint: '2 jours ouvrables par mois de service',
-          icon: CalendarPlus,
-        },
-        {
-          id: 'report',
-          label: `Report de ${solde.annee - 1}`,
-          value: `${solde.report} j`,
-          hint: solde.plafondReport ? `plafonné à ${solde.plafondReport} j` : 'aucun report',
-          icon: Hourglass,
-        },
-        { id: 'pris', label: 'Pris', value: `${solde.pris} j`, hint: 'congés payés validés', icon: CalendarCheck },
-      ]}
-    />
+    <>
+      <KpiStrip
+        compact
+        tiles={[
+          {
+            id: 'restant',
+            label: 'Restant',
+            value: `${formatNumber(solde.disponible)} j`,
+            hint: solde.enAttente
+              ? `${formatNumber(solde.enAttente)} j en attente déjà déduits, cette demande comprise`
+              : 'à poser cette année',
+            icon: Plane,
+            state: solde.disponible < 0 ? 'risque' : undefined,
+          },
+          {
+            id: 'acquis',
+            label: `Acquis ${solde.annee}`,
+            value: `${formatNumber(solde.acquis)} j`,
+            hint: solde.regle,
+            icon: CalendarPlus,
+          },
+          {
+            id: 'report',
+            label: `Report de ${solde.annee - 1}`,
+            value: `${formatNumber(solde.report)} j`,
+            hint: solde.plafondReport ? `plafonné à ${formatNumber(solde.plafondReport)} j` : 'aucun report',
+            icon: Hourglass,
+          },
+          {
+            id: 'pris',
+            label: 'Pris',
+            value: `${formatNumber(solde.pris)} j`,
+            hint: 'congés payés validés',
+            icon: CalendarCheck,
+          },
+        ]}
+      />
+      {pose && <p className="dmd-note">{pose}</p>}
+    </>
   );
 }

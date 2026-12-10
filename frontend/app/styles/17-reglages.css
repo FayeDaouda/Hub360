@@ -416,6 +416,38 @@ html:has(.reg-motif--actif) {
 .reg-choix {
   max-width: 22rem;
 }
+/* Congés payés : date d'effet en tête, valeurs programmées, source légale. */
+.reg-conges-effet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.75rem;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-md);
+}
+.reg-conges-effet > .dmd-note {
+  flex-basis: 100%;
+  margin: 0;
+}
+.reg-conges-programmee {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.5rem;
+  white-space: normal;
+}
+.reg-conges-source {
+  display: block;
+  margin-top: 0.3rem;
+  font-size: 0.78rem;
+  opacity: 0.85;
+}
+.reg-conges-motif {
+  display: block;
+  width: 100%;
+  margin-top: 0.75rem;
+}
 /* Onglets de l'Administration (6) : défilent sur mobile au lieu d'élargir la page. */
 .reg-admin-onglets .admin-periode-toggle {
   max-width: 100%;

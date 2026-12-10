@@ -430,6 +430,7 @@ export type NotificationType =
   | 'ts_decide'
   | 'suppleance_designee'
   | 'reglage_gouvernance_modifie'
+  | 'reglage_conges_modifie'
   | 'droits_modifies'
   | 'connexion_secours'
   | 'attente_ceo'
@@ -1508,6 +1509,8 @@ export type DemandeAbsence = {
   commentaireRefus: string;
   datesProposeesDebut: string | null;
   datesProposeesFin: string | null;
+  // Type de jours comptés (règle en vigueur le premier jour de l'absence).
+  decompte: 'ouvrables' | 'ouvres';
   createdAt: string;
   salarie?: { prenom: string; nom: string; poste?: string; matricule?: string };
   // Liste RH : qui fait la validation finale (« ceo » pour une demande de la RH).
@@ -1525,6 +1528,13 @@ export type SoldeConges = {
   pris: number;
   enAttente: number;
   disponible: number;
+  // Règles de congés de la société (Réglages, versionnées au 10/12/2026).
+  regle: string; // « 2 j ouvrables par mois de service »
+  regleAVenir: string | null; // « passera à 2,5 j par mois le 01/07/2027 »
+  decompte: { code: 'ouvrables' | 'ouvres'; libelle: string };
+  // Premier jour où un congé payé peut commencer (null = sans restriction) ;
+  // « sans_entree » : date d'entrée non renseignée, aucun congé payé.
+  posable: { aPartirDu: string | null; raison: 'essai' | 'douze_mois' | 'sans_entree' | null };
 };
 
 export type CategorieSoins =

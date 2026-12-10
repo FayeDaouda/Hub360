@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { deposerAbsence, getSuppleants, LIBELLE_TYPE_ABSENCE, type Suppleant } from '@/lib/demandes';
+import { formatDate, formatNumber, todayIso } from '@hub/domain';
 import type { SoldeConges, TypeAbsence } from '@/lib/types';
 import { Field, FieldError } from '@/components/ui/field';
 import { AttachmentBox, errorMessage, maskDayInput, parseDayInput, type Attachment } from './request-parts';
@@ -33,7 +34,13 @@ export function LeaveRequestForm({
   const isoStart = parseDayInput(start);
   const isoEnd = parseDayInput(end);
   const motifRequired = type !== 'conge_paye';
-  const ready = !!isoStart && !!isoEnd && (!motifRequired || !!motif.trim());
+  // Délai de pose (Réglages › Congés payés) : le serveur refuse aussi ; ici,
+  // on prévient avant l'envoi. Une maladie ou une permission n'est jamais bloquée.
+  const { posable } = balance;
+  const sansEntree = posable.raison === 'sans_entree';
+  const posableDans = posable.aPartirDu && posable.aPartirDu > todayIso() ? posable.aPartirDu : null;
+  const tropTot = type === 'conge_paye' && (sansEntree || (!!posableDans && !!isoStart && isoStart < posableDans));
+  const ready = !!isoStart && !!isoEnd && (!motifRequired || !!motif.trim()) && !tropTot;
 
   async function send(e: FormEvent) {
     e.preventDefault();
@@ -63,10 +70,25 @@ export function LeaveRequestForm({
     <form className="panel glass-panel dmd-section" onSubmit={send}>
       <h2 className="dmd-titre">Demander une absence ou un congé</h2>
       <p className="dmd-note">
-        Restant : <strong>{balance.disponible} j</strong>
-        {balance.enAttente > 0 && ` (dont ${balance.enAttente} j en attente de décision, réservés)`}. Décompte hors
-        dimanches et jours fériés des Réglages.
+        Restant : <strong>{formatNumber(balance.disponible)} j</strong>
+        {balance.enAttente > 0 && ` (dont ${formatNumber(balance.enAttente)} j en attente de décision, réservés)`}.
+        Décompte en {balance.decompte.libelle}, hors jours fériés.
       </p>
+      {sansEntree ? (
+        <p className="me-consigne">
+          Votre date d’entrée n’est pas renseignée : vous ne pouvez pas encore poser de congé payé. Voyez avec la RH.
+          Les autres absences restent possibles.
+        </p>
+      ) : (
+        posableDans && (
+          <p className="dmd-note">
+            Vos congés payés peuvent commencer à partir du <strong>{formatDate(posableDans)}</strong>
+            {posable.raison === 'douze_mois' ? ' (12 mois après votre entrée)' : ' (après votre période d’essai)'}. Vous
+            pouvez déjà en faire la demande pour des dates à partir de celle-ci ; vous acquérez vos jours dès votre
+            entrée.
+          </p>
+        )
+      )}
       <Field label="Type">
         <select className="field-input" value={type} onChange={(e) => setType(e.target.value as TypeAbsence)}>
           {Object.entries(LIBELLE_TYPE_ABSENCE).map(([k, v]) => (
@@ -131,6 +153,12 @@ export function LeaveRequestForm({
       {/* Seulement une date complète mais invalide (pas avant toute saisie). */}
       {((start.length === 10 && !isoStart) || (end.length === 10 && !isoEnd)) && (
         <p className="me-consigne">Date invalide : JJ/MM/AAAA.</p>
+      )}
+      {tropTot && !sansEntree && (
+        <p className="me-consigne">
+          Un congé payé ne peut pas commencer avant le {formatDate(posableDans!)}. Pour une autre absence, choisissez le
+          type correspondant.
+        </p>
       )}
       {state.error && <FieldError>{state.error}</FieldError>}
       <button type="submit" className="btn-primary me-envoyer" disabled={state.sending || !ready}>

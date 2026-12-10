@@ -10,17 +10,20 @@ import { FieldError } from '@/components/ui/field';
 export function BarreMotif({
   nombre,
   placeholder = 'Motif de la modification (obligatoire)',
+  bloque = false,
   onAnnuler,
   onEnregistrer,
 }: {
   nombre: number; // modifications en attente
   placeholder?: string;
+  // Une saisie invalide : on peut annuler, pas enregistrer.
+  bloque?: boolean;
   onAnnuler: () => void;
   onEnregistrer: (motif: string) => Promise<void>;
 }) {
   const [motif, setMotif] = useState('');
   const [etat, setEtat] = useState<{ envoi: boolean; erreur: string | null }>({ envoi: false, erreur: null });
-  const pret = nombre > 0 && motif.trim().length >= 3 && !etat.envoi;
+  const pret = nombre > 0 && !bloque && motif.trim().length >= 3 && !etat.envoi;
 
   async function enregistrer() {
     setEtat({ envoi: true, erreur: null });
@@ -53,10 +56,12 @@ export function BarreMotif({
           className="btn-primary"
           disabled={!pret}
           onClick={enregistrer}
-          title={nombre > 0 && !motif.trim() ? 'Motif obligatoire' : undefined}
+          title={bloque ? 'Saisie à corriger' : nombre > 0 && !motif.trim() ? 'Motif obligatoire' : undefined}
         >
           {etat.envoi ? (
             'Enregistrement…'
+          ) : bloque ? (
+            'Saisie à corriger'
           ) : nombre === 0 ? (
             'Aucune modification'
           ) : (

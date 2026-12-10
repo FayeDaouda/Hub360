@@ -2,8 +2,9 @@
 
 import { useState } from 'react';
 import { CalendarCheck, CalendarPlus, Hourglass, Plane } from 'lucide-react';
-import { formatDate } from '@hub/domain';
+import { formatDate, formatNumber, todayIso } from '@hub/domain';
 import {
+  joursDemande,
   LIBELLE_MOTIF_REFUS,
   LIBELLE_TYPE_ABSENCE,
   repondreAutresDates,
@@ -19,12 +20,22 @@ import { errorMessage, Loading, useMyRequests } from './request-parts';
 
 // « Mon espace » · Congés et absences (RH lot 2, maquette du boss) : solde
 // de l'année en tête, demande, suivi (la file du N+1 vit dans « À valider »).
-// Règles de solde : regles-conges.ts (2 j/mois, report plafonné — 19/10/2026).
+// Règles de solde : regles-conges.ts, réglables par société (Réglages ›
+// Congés payés, 10/12/2026) ; le serveur renvoie la règle en service.
 export function LeaveRequests({ slug }: { slug: string }) {
   const { data, error, load } = useMyRequests(slug);
   if (error) return <EmptyState>{error}</EmptyState>;
   if (!data) return <Loading />;
   const { solde: balance, absences } = data;
+  const j = (n: number) => `${formatNumber(n)} j`;
+  // Pas encore posables (période d'essai, 12 mois) ou date d'entrée manquante.
+  const { aPartirDu, raison } = balance.posable;
+  const posableHint =
+    raison === 'sans_entree'
+      ? 'date d’entrée à renseigner par la RH'
+      : aPartirDu && aPartirDu > todayIso()
+        ? `posables à partir du ${formatDate(aPartirDu)}`
+        : 'à poser cette année';
 
   return (
     <>
@@ -33,30 +44,28 @@ export function LeaveRequests({ slug }: { slug: string }) {
           {
             id: 'restant',
             label: 'Restant',
-            value: `${balance.disponible} j`,
-            hint: balance.enAttente
-              ? `dont ${balance.enAttente} j réservés par vos demandes en attente`
-              : 'à poser cette année',
+            value: j(balance.disponible),
+            hint: balance.enAttente ? `dont ${j(balance.enAttente)} réservés par vos demandes en attente` : posableHint,
             icon: Plane,
           },
           {
             id: 'acquis',
             label: `Acquis ${balance.annee}`,
-            value: `${balance.acquis} j`,
-            hint: '2 jours ouvrables par mois de service',
+            value: j(balance.acquis),
+            hint: balance.regleAVenir ? `${balance.regle} ; ${balance.regleAVenir}` : balance.regle,
             icon: CalendarPlus,
           },
           {
             id: 'report',
             label: `Report de ${balance.annee - 1}`,
-            value: `${balance.report} j`,
-            hint: balance.plafondReport ? `plafonné à ${balance.plafondReport} j` : 'aucun report',
+            value: j(balance.report),
+            hint: balance.plafondReport ? `plafonné à ${j(balance.plafondReport)}` : 'aucun report',
             icon: Hourglass,
           },
           {
             id: 'pris',
             label: 'Pris',
-            value: `${balance.pris} j`,
+            value: j(balance.pris),
             hint: 'congés payés validés',
             icon: CalendarCheck,
           },
@@ -90,7 +99,7 @@ function LeaveRequestRow({ slug, d, onDone }: { slug: string; d: DemandeAbsence;
     <li className="dmd-ligne">
       <span>
         <strong>
-          {LIBELLE_TYPE_ABSENCE[d.type]} · {d.jours} j
+          {LIBELLE_TYPE_ABSENCE[d.type]} · {joursDemande(d)}
         </strong>
         <span className="cell-sub">
           {formatDate(d.dateDebut)} → {formatDate(d.dateFin)}

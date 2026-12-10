@@ -9,7 +9,8 @@ import { FieldError } from '@/components/ui/field';
 
 // Réglages · Journal (ISO 9001 §7.5.3) : chaque enregistrement, son motif,
 // son auteur et les valeurs modifiées. Jamais modifié ni supprimé.
-export function JournalPanel({ slug, versionInitiale }: { slug: string; versionInitiale: string }) {
+// `versionInitiale` null : société sans gabarit (valeurs par défaut du HUB).
+export function JournalPanel({ slug, versionInitiale }: { slug: string; versionInitiale: string | null }) {
   const [lignes, setLignes] = useState<LigneJournal[] | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
 
@@ -40,8 +41,8 @@ export function JournalPanel({ slug, versionInitiale }: { slug: string; versionI
         <Skeleton />
       ) : lots.length === 0 ? (
         <p className="dmd-note">
-          Aucune modification depuis la mise en service : le HUB applique les valeurs par défaut du gabarit{' '}
-          {versionInitiale}.
+          Aucune modification depuis la mise en service : le HUB applique les valeurs par défaut
+          {versionInitiale ? ` du gabarit ${versionInitiale}` : ''}.
         </p>
       ) : (
         <ul className="dmd-liste">

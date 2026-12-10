@@ -42,7 +42,7 @@ import {
   type Vue,
 } from '@/lib/agenda-periode';
 import type { Rect } from '@/lib/agenda-placement';
-import { LIBELLE_TYPE_ABSENCE, validerFinaleCeo } from '@/lib/demandes';
+import { joursDemande, LIBELLE_TYPE_ABSENCE, validerFinaleCeo } from '@/lib/demandes';
 import { useTitrePage } from '@/lib/layout-contexte';
 import { useMediaQuery } from '@/lib/media';
 import { DecisionN1Modal } from '@/components/absences/decision-n1-modal';
@@ -977,7 +977,7 @@ function ValidationFinale({
       </header>
       <div className="modal-body agenda-formulaire">
         <p>
-          <strong>{LIBELLE_TYPE_ABSENCE[demande.type]}</strong> · {demande.jours} j ouvrables · accord du N+1 donné
+          <strong>{LIBELLE_TYPE_ABSENCE[demande.type]}</strong> · {joursDemande(demande)} · accord du N+1 donné
         </p>
         {refus && (
           <Field label="Motif du refus">
