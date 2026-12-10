@@ -1,4 +1,5 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CrmService } from '../crm/crm.service';
 import { ProjectOpeningService } from '../projects/project-opening.service';
@@ -30,9 +31,31 @@ function setup(
     dossierCrmTransition: { create: jest.fn(), updateMany: jest.fn() },
     projetCellule: { deleteMany: jest.fn(), createMany: jest.fn() },
     interventionHub: { create: jest.fn() },
-    contrat: { deleteMany: supprime('contrat') },
+    contrat: {
+      deleteMany: supprime('contrat'),
+      // Copie avant effacement : le contrat et ses annexes.
+      findMany: jest.fn(async () => {
+        ordre.push('copie contrats');
+        return [{ id: 'CT1', statut: 'signe', signeLe: new Date('2026-10-20T10:00:00Z'), annexes: [{ id: 'AN1' }] }];
+      }),
+    },
     facture: {
       count: jest.fn(async ({ where }: { where: { emiseLe?: unknown } }) => (where.emiseLe ? 1 : 4)),
+      // Copie avant effacement : factures et avoirs, paiements compris.
+      findMany: jest.fn(async () => {
+        ordre.push('copie factures');
+        return [
+          {
+            id: 'F1',
+            reference: 'GC-2026-0042',
+            montantHt: new Prisma.Decimal(100_000),
+            emiseLe: new Date('2026-10-01T08:00:00Z'),
+            paiements: [{ id: 'PA1', montant: new Prisma.Decimal(118_000), date: '2026-10-05' }],
+            lignes: [],
+            demandesAvoir: [],
+          },
+        ];
+      }),
       deleteMany: jest.fn(
         async ({ where }: { where: { factureOrigineId?: unknown } }) =>
           void ordre.push(where.factureOrigineId ? 'avoirs' : 'factures'),
@@ -41,7 +64,10 @@ function setup(
     paiement: { count: jest.fn().mockResolvedValue(2) },
     devis: {
       count: jest.fn().mockResolvedValue(1),
-      findMany: jest.fn().mockResolvedValue([{ id: 'O1' }]),
+      // Ids des offres (portée du contrat), puis copie complète avec les lignes.
+      findMany: jest.fn(async (args: { include?: unknown }) =>
+        args.include ? [{ id: 'O1', numero: 1, lignes: [{ id: 'L1', designation: 'CO2' }] }] : [{ id: 'O1' }],
+      ),
       deleteMany: supprime('offres'),
     },
     carteProjet: { count: jest.fn().mockResolvedValue(24) },
@@ -183,7 +209,8 @@ describe('InterventionsService', () => {
   it('suppression : contrat, avoirs, factures, offres, projet puis dossier ; décompte au journal', async () => {
     const { svc, tx } = setup({ dossier: { code: 'GB_TBD.26', statut: 'onboard' }, projet: { code: 'GB_TBD.26' } });
     await svc.deleteCode('S1', 'GB_TBD.26', 'ADM', 'Projet test');
-    expect(tx.ordre).toEqual(['contrat', 'avoirs', 'factures', 'offres', 'projet', 'dossier']);
+    const effacements = tx.ordre.filter((x) => !x.startsWith('copie'));
+    expect(effacements).toEqual(['contrat', 'avoirs', 'factures', 'offres', 'projet', 'dossier']);
     expect(tx.projet.delete).toHaveBeenCalledWith({ where: { id: 'P1' } });
     expect(tx.dossierCrm.delete).toHaveBeenCalledWith({ where: { id: 'D1' } });
     expect(intervention(tx)).toEqual({
@@ -194,14 +221,91 @@ describe('InterventionsService', () => {
       detail:
         'Supprimés : dossier CRM, projet (24 cartes, 76 tâches), 1 offre(s), 4 facture(s) dont 1 émise(s), 2 paiement(s)',
       motif: 'Projet test',
+      archive: expect.any(Object),
     });
+  });
+
+  it('suppression : copie complète (factures avec paiements, offres, contrats) passée au journal', async () => {
+    const { svc, tx } = setup({ dossier: { code: 'GB_TBD.26', statut: 'onboard' }, projet: { code: 'GB_TBD.26' } });
+    await svc.deleteCode('S1', 'GB_TBD.26', 'ADM', 'Projet test');
+    const portee = { societeId: 'S1', OR: [{ projetId: 'P1' }, { dossierCrmId: 'D1' }] };
+    expect(tx.facture.findMany).toHaveBeenCalledWith({
+      where: portee,
+      include: { paiements: true, lignes: true, demandesAvoir: true },
+    });
+    expect(tx.devis.findMany).toHaveBeenCalledWith({ where: portee, include: { lignes: true } });
+    // Même portée que l'effacement des contrats.
+    const porteeContrat = { societeId: 'S1', OR: [{ dossierCrmId: 'D1' }, { devisId: { in: ['O1'] } }] };
+    expect(tx.contrat.findMany).toHaveBeenCalledWith({ where: porteeContrat, include: { annexes: true } });
+    expect(tx.contrat.deleteMany).toHaveBeenCalledWith({ where: porteeContrat });
+    // Copie JSON fidèle : décimaux et dates en texte.
+    expect(intervention(tx).archive).toEqual({
+      factures: [
+        {
+          id: 'F1',
+          reference: 'GC-2026-0042',
+          montantHt: '100000',
+          emiseLe: '2026-10-01T08:00:00.000Z',
+          paiements: [{ id: 'PA1', montant: '118000', date: '2026-10-05' }],
+          lignes: [],
+          demandesAvoir: [],
+        },
+      ],
+      offres: [{ id: 'O1', numero: 1, lignes: [{ id: 'L1', designation: 'CO2' }] }],
+      contrats: [{ id: 'CT1', statut: 'signe', signeLe: '2026-10-20T10:00:00.000Z', annexes: [{ id: 'AN1' }] }],
+    });
+  });
+
+  it('suppression : une facture archivée qui porte un ordre du journal (BigInt) passe, copié en texte', async () => {
+    const { svc, tx } = setup({ dossier: { code: 'GB_TBD.26', statut: 'onboard' }, projet: { code: 'GB_TBD.26' } });
+    tx.facture.findMany.mockResolvedValueOnce([
+      { id: 'F1', ordreEmission: BigInt(12), paiements: [{ id: 'PA1', ordreJournal: BigInt(13) }] },
+    ] as never);
+    await expect(svc.deleteCode('S1', 'GB_TBD.26', 'ADM', 'Projet test')).resolves.toBeDefined();
+    expect(intervention(tx).archive.factures).toEqual([
+      { id: 'F1', ordreEmission: '12', paiements: [{ id: 'PA1', ordreJournal: '13' }] },
+    ]);
+    expect(tx.projet.delete).toHaveBeenCalled();
+  });
+
+  it('suppression : transaction au délai porté à 30 s (copie des pièces)', async () => {
+    const { svc, prisma } = setup({ dossier: { code: 'GB_TBD.26', statut: 'onboard' } });
+    await svc.deleteCode('S1', 'GB_TBD.26', 'ADM', 'Projet test');
+    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { timeout: 30_000 });
+  });
+
+  it('suppression : la copie est prise avant tout effacement', async () => {
+    const { svc, tx } = setup({ dossier: { code: 'GB_TBD.26', statut: 'onboard' }, projet: { code: 'GB_TBD.26' } });
+    await svc.deleteCode('S1', 'GB_TBD.26', 'ADM', 'Projet test');
+    const premierEffacement = tx.ordre.findIndex((x) => !x.startsWith('copie'));
+    expect(tx.ordre.slice(0, premierEffacement).sort()).toEqual(['copie contrats', 'copie factures']);
+  });
+
+  it('historique d’un code : lu sans l’archive des suppressions (select explicite)', async () => {
+    const { svc, prisma } = setup({ dossier: { code: 'GB_TBD.26', statut: 'onboard' } });
+    await svc.state('S1', 'GB_TBD.26');
+    const args = prisma.interventionHub.findMany.mock.calls[0][0];
+    expect(args.select).toEqual({ id: true, type: true, detail: true, motif: true, parId: true, createdAt: true });
+    expect(args.select).not.toHaveProperty('archive');
+  });
+
+  it('les autres interventions ne portent pas d’archive', async () => {
+    const { svc, tx } = setup({ dossier: { code: 'AM_STL.26', statut: 'perdu' } });
+    await svc.reopenDossier('S1', 'D1', 'ADM', 'Client revenu');
+    expect(intervention(tx)).not.toHaveProperty('archive');
   });
 
   it('suppression d’un dossier sans projet : le projet n’est pas touché ; code inconnu → 404', async () => {
     const { svc, tx } = setup({ dossier: { code: 'AM_STL.26', statut: 'perdu' } });
     await svc.deleteCode('S1', 'AM_STL.26', 'ADM', 'Doublon');
     expect(tx.projet.delete).not.toHaveBeenCalled();
-    expect(tx.ordre).toEqual(['contrat', 'avoirs', 'factures', 'offres', 'dossier']);
+    expect(tx.ordre.filter((x) => !x.startsWith('copie'))).toEqual([
+      'contrat',
+      'avoirs',
+      'factures',
+      'offres',
+      'dossier',
+    ]);
     await expect(setup().svc.deleteCode('S1', 'X', 'ADM', 'm')).rejects.toThrow(NotFoundException);
   });
 });

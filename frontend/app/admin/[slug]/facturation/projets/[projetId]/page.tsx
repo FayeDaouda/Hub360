@@ -29,6 +29,7 @@ import {
   NATURES_DOSSIER,
   STATUTS_FACTURE,
   TAUX_TVA_DEFAUT,
+  tauxTvaSaisi,
   type Facture,
   type Facturation,
   type JalonFacture,
@@ -692,7 +693,7 @@ function CreationFacture({
     if (!m) return;
     const ok = await onFacture({
       montantHt: m,
-      tauxTva: Number(taux) || TAUX_TVA_DEFAUT,
+      tauxTva: tauxTvaSaisi(taux),
       echeanceLe: echeance || null,
       libelle: libelle.trim(),
     });
@@ -714,7 +715,7 @@ function CreationFacture({
       if (ech[k].date) echeances[k] = ech[k].date;
     });
     const ok = await onEcheancier({
-      tauxTva: Number(taux) || TAUX_TVA_DEFAUT,
+      tauxTva: tauxTvaSaisi(taux),
       montants,
       echeances,
     });
@@ -961,7 +962,7 @@ function ModaleModifier({
             onClick={() =>
               onEnregistrer({
                 ...(!aLignes && { montantHt: Number(montant) }),
-                tauxTva: Number(taux) || TAUX_TVA_DEFAUT,
+                tauxTva: tauxTvaSaisi(taux),
                 echeanceLe: echeance || null,
                 libelle: libelle.trim(),
               })

@@ -190,38 +190,25 @@ export class AvenantsTsService {
     const tache = await this.tsElements.add(societeId, acteur, projetId, dto.carteId, dto.element);
     ligne.designation = tache.libelle;
 
-    const enCours = await this.prisma.devis.findFirst({
-      where: {
-        societeId,
-        projetId,
-        dossierCrmId: null,
-        statut: 'brouillon',
-        lignes: { some: { produitService: { famille: 'TS' } } },
-      },
-      orderBy: { creeLe: 'desc' },
-      select: { id: true, lignes: { orderBy: { ordre: 'asc' } } },
-    });
-    const avenant = enCours
-      ? await this.devis.patch(societeId, enCours.id, {
-          lignes: [
-            ...enCours.lignes.map((l) => ({
-              produitServiceId: l.produitServiceId ?? undefined,
-              designation: l.designation,
-              quantite: l.quantite.toNumber(),
-              prixUnitaire: l.prixUnitaire.toNumber(),
-              tauxTva: l.tauxTva.toNumber(),
-              surfaceM2: l.surfaceM2 ?? undefined,
-              planches: l.planches ?? undefined,
-            })),
-            ligne,
-          ],
-        })
-      : await this.devis.creer(societeId, {
-          clientId: projet.clientId,
-          projetId,
-          objet: OBJET_AVENANT,
-          lignes: [ligne],
-        });
+    // Avenant écrit par le service des devis (validations et transaction qui
+    // lui sont propres) : s'il échoue, la tâche ajoutée juste avant est
+    // retirée, pour ne laisser ni tâche sans avenant ni doublon à la décision
+    // suivante (diagnostic du 10/12/2026).
+    let avenant: { id: string };
+    try {
+      avenant = await this.ecrireAvenant(societeId, projetId, projet.clientId, ligne);
+    } catch (e) {
+      // Un échec du retrait est journalisé sans masquer l'erreur de l'avenant.
+      await this.tsElements
+        .cancel(projetId, tache.id)
+        .catch((retrait: unknown) =>
+          this.log.error(
+            `Tâche TS ${tache.id} restée sans avenant (projet ${projetId}) : retrait impossible`,
+            retrait instanceof Error ? retrait.stack : String(retrait),
+          ),
+        );
+      throw e;
+    }
     await this.prisma.tacheProjet.update({ where: { id: tache.id }, data: { devisTsId: avenant.id } });
 
     await this.notifications.envoyer({
@@ -236,5 +223,42 @@ export class AvenantsTsService {
       projetId,
     });
     return { ...tache, devisId: avenant.id };
+  }
+
+  // La ligne rejoint l'avenant brouillon en cours du projet, ou en ouvre un.
+  private async ecrireAvenant(
+    societeId: string,
+    projetId: string,
+    clientId: string,
+    ligne: LigneDevisDto,
+  ): Promise<{ id: string }> {
+    const enCours = await this.prisma.devis.findFirst({
+      where: {
+        societeId,
+        projetId,
+        dossierCrmId: null,
+        statut: 'brouillon',
+        lignes: { some: { produitService: { famille: 'TS' } } },
+      },
+      orderBy: { creeLe: 'desc' },
+      select: { id: true, lignes: { orderBy: { ordre: 'asc' } } },
+    });
+    if (!enCours) {
+      return this.devis.creer(societeId, { clientId, projetId, objet: OBJET_AVENANT, lignes: [ligne] });
+    }
+    return this.devis.patch(societeId, enCours.id, {
+      lignes: [
+        ...enCours.lignes.map((l) => ({
+          produitServiceId: l.produitServiceId ?? undefined,
+          designation: l.designation,
+          quantite: l.quantite.toNumber(),
+          prixUnitaire: l.prixUnitaire.toNumber(),
+          tauxTva: l.tauxTva.toNumber(),
+          surfaceM2: l.surfaceM2 ?? undefined,
+          planches: l.planches ?? undefined,
+        })),
+        ligne,
+      ],
+    });
   }
 }

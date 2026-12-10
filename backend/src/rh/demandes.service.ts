@@ -76,6 +76,16 @@ const DEMANDEUR_RH: Prisma.DossierPersonnelWhereInput = {
 };
 const COMPTE_DOSSIER = { utilisateurId: true, collaborateur: { select: { utilisateurId: true } } } as const;
 
+// Toutes les colonnes d'une demande d'absence sauf le justificatif (data URI) :
+// les listes n'en affichent que l'existence ; le lire pour chaque demande
+// chargeait des centaines de Mo en mémoire (diagnostic du 10/12/2026). Tirée
+// de l'énumération générée par Prisma : une colonne ajoutée y entre d'office.
+const ABSENCE_SANS_FICHIER = Object.fromEntries(
+  Object.values(Prisma.DemandeAbsenceScalarFieldEnum)
+    .filter((champ) => champ !== 'justificatifCle')
+    .map((champ) => [champ, true]),
+) as { [C in Exclude<Prisma.DemandeAbsenceScalarFieldEnum, 'justificatifCle'>]: true };
+
 @Injectable()
 export class DemandesService {
   constructor(
@@ -117,22 +127,38 @@ export class DemandesService {
   async mesDemandes(a: Acteur) {
     const { dossier } = await this.moi(a);
     const [absences, remboursements] = await Promise.all([
-      this.prisma.demandeAbsence.findMany({ where: { dossierId: dossier.id }, orderBy: { dateDebut: 'desc' } }),
+      this.prisma.demandeAbsence.findMany({
+        where: { dossierId: dossier.id },
+        select: ABSENCE_SANS_FICHIER,
+        orderBy: { dateDebut: 'desc' },
+      }),
       this.prisma.demandeRemboursement.findMany({
         where: { dossierId: dossier.id },
         orderBy: { createdAt: 'desc' },
         include: { justificatifs: { select: { id: true, nom: true } } },
       }),
     ]);
+    const avecFichier = await this.avecJustificatif(absences.map((d) => d.id));
     return {
       solde: await this.soldeDe({ ...dossier, absences }),
-      absences: absences.map(versAbsence),
+      absences: absences.map((d) => versAbsence(d, avecFichier.has(d.id))),
       remboursements,
     };
   }
 
   // Solde de congés d'un dossier (règles : regles-conges.ts, report plafonné
   // par les Réglages) — pour le salarié, et pour qui décide de sa demande.
+  // Demandes de la liste qui ont un justificatif : seuls les identifiants sont
+  // lus, jamais les fichiers (le nom peut être vide, il ne fait pas foi).
+  private async avecJustificatif(ids: string[]): Promise<Set<string>> {
+    if (ids.length === 0) return new Set();
+    const avec = await this.prisma.demandeAbsence.findMany({
+      where: { id: { in: ids }, justificatifCle: { not: null } },
+      select: { id: true },
+    });
+    return new Set(avec.map((d) => d.id));
+  }
+
   private async soldeDe(dossier: {
     societeId: string;
     dateEntree: string | null;
@@ -342,10 +368,14 @@ export class DemandesService {
         OR: ou,
         dossier: { societeId: a.societeId },
       },
-      include: { dossier: { select: { prenom: true, nom: true, poste: true, ...COMPTE_DOSSIER } } },
+      select: {
+        ...ABSENCE_SANS_FICHIER,
+        dossier: { select: { prenom: true, nom: true, poste: true, ...COMPTE_DOSSIER } },
+      },
       orderBy: toutes ? { createdAt: 'desc' } : { dateDebut: 'asc' },
     });
     const rhIds = a.role === ROLE_CEO ? await this.dossiersRh(demandes.map((d) => d.dossierId)) : new Set<string>();
+    const avecFichier = await this.avecJustificatif(demandes.map((d) => d.id));
     return (
       demandes
         // Jamais sa propre demande dans sa file (un N+1 qui serait aussi le demandeur).
@@ -353,7 +383,7 @@ export class DemandesService {
         // File « à décider » du CEO : un accord_n1 n'y figure que s'il attend sa validation finale.
         .filter((d) => toutes || d.statut !== 'accord_n1' || rhIds.has(d.dossierId))
         .map((d) => ({
-          ...versAbsence(d),
+          ...versAbsence(d, avecFichier.has(d.id)),
           salarie: { prenom: d.dossier.prenom, nom: d.dossier.nom, poste: d.dossier.poste },
           validationFinale: rhIds.has(d.dossierId) && d.statut === 'accord_n1',
         }))
@@ -522,7 +552,10 @@ export class DemandesService {
   async listeRh() {
     const [absences, remboursements, attestations] = await Promise.all([
       this.prisma.demandeAbsence.findMany({
-        include: { dossier: { select: { id: true, prenom: true, nom: true, matricule: true } } },
+        select: {
+          ...ABSENCE_SANS_FICHIER,
+          dossier: { select: { id: true, prenom: true, nom: true, matricule: true } },
+        },
         orderBy: { dateDebut: 'desc' },
       }),
       this.prisma.demandeRemboursement.findMany({
@@ -544,9 +577,10 @@ export class DemandesService {
       }),
     ]);
     const rhIds = await this.dossiersRh(absences.map((d) => d.dossierId));
+    const avecFichier = await this.avecJustificatif(absences.map((d) => d.id));
     return {
       absences: absences.map((d) => ({
-        ...versAbsence(d),
+        ...versAbsence(d, avecFichier.has(d.id)),
         salarie: d.dossier,
         valideurFinal: rhIds.has(d.dossierId) ? 'ceo' : 'rh',
       })),
@@ -843,7 +877,13 @@ export class DemandesService {
   }
 }
 
-function versAbsence(d: DemandeAbsence) {
-  const { justificatifCle, ...reste } = d;
-  return { ...reste, aJustificatif: !!justificatifCle };
+// Une demande telle que l'écran la reçoit : jamais le justificatif lui-même
+// (data URI, plusieurs Mo), servi à part par sa route ; seulement s'il existe.
+// Lue sans le fichier (listes), son existence est fournie à part.
+function versAbsence(
+  d: Omit<DemandeAbsence, 'justificatifCle'> & { justificatifCle?: string | null },
+  aJustificatif = !!d.justificatifCle,
+) {
+  const { justificatifCle: _fichier, ...reste } = d;
+  return { ...reste, aJustificatif };
 }

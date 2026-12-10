@@ -74,18 +74,34 @@ describe('Numérotation des factures à l’émission', () => {
     }
 
     // Toute la séquence légale de la société, émissions précédentes comprises :
-    // autant de numéros que d'écart entre le premier et le dernier (aucun trou),
-    // et aucun numéro porté par deux factures.
-    const series = await prisma.facture.groupBy({
-      by: ['refPrefixe', 'refAnnee'],
+    // sans trou, et aucun numéro porté par deux factures. Depuis le 07/11/2026,
+    // le numéro d'une facture supprimée par l'Administrateur HUB n'est jamais
+    // réattribué : il reste dans l'archive de la suppression, et compte dans
+    // la séquence (sinon l'ordre des fichiers de test ferait varier le résultat).
+    const presents = await prisma.facture.findMany({
       where: { societeId, refSequence: { not: null } },
-      _count: { refSequence: true },
-      _min: { refSequence: true },
-      _max: { refSequence: true },
+      select: { refPrefixe: true, refAnnee: true, refSequence: true },
     });
-    expect(series.length).toBeGreaterThan(0);
-    for (const s of series) {
-      expect(s._max.refSequence! - s._min.refSequence! + 1).toBe(s._count.refSequence);
+    const suppressions = await prisma.interventionHub.findMany({
+      where: { societeId, type: 'suppression' },
+      select: { archive: true },
+    });
+    type Numero = { refPrefixe: string | null; refAnnee: number | null; refSequence: number | null };
+    const archives = suppressions.flatMap((s) =>
+      ((s.archive as { factures?: Numero[] } | null)?.factures ?? []).filter((f) => f.refSequence != null),
+    );
+    const series = new Map<string, number[]>();
+    for (const f of [...presents, ...archives]) {
+      const cle = `${f.refPrefixe}|${f.refAnnee}`;
+      series.set(cle, [...(series.get(cle) ?? []), f.refSequence!]);
+    }
+    expect(series.size).toBeGreaterThan(0);
+    for (const sequences of series.values()) {
+      const min = Math.min(...sequences);
+      const max = Math.max(...sequences);
+      // Aucun trou ni doublon, numéros supprimés compris.
+      expect(new Set(sequences).size).toBe(sequences.length);
+      expect(max - min + 1).toBe(sequences.length);
     }
     const doublons = await prisma.facture.groupBy({
       by: ['refPrefixe', 'refAnnee', 'refSequence'],

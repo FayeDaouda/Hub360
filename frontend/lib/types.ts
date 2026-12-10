@@ -767,6 +767,15 @@ export const MODES_PAIEMENT: Record<ModePaiement, string> = {
 // facture (exonération, taux réduit) — jamais figé en dur.
 export const TAUX_TVA_DEFAUT = 18;
 
+// Taux saisi dans un champ de formulaire : le défaut seulement si le champ est
+// vide ou illisible. Une saisie de 0 (exonération) reste 0 — `Number(x) || 18`
+// la changeait en 18 (audit du 07/11/2026).
+export function tauxTvaSaisi(saisie: string): number {
+  const texte = saisie.trim().replace(',', '.');
+  const taux = Number(texte);
+  return texte === '' || !Number.isFinite(taux) ? TAUX_TVA_DEFAUT : taux;
+}
+
 export type Paiement = {
   id: string;
   date: string; // AAAA-MM-JJ

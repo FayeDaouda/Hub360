@@ -46,6 +46,8 @@ function monter(o: { dossier?: object | null; facture?: object } = {}) {
     societe: { findUniqueOrThrow: jest.fn().mockResolvedValue({ nom: 'Grey Concrete' }) },
     // Verrou d'émission par société et par année (ADR 0003).
     verrouNumerotation: { upsert: jest.fn().mockResolvedValue({}) },
+    // Marque du dernier numéro légal attribué (aucune ici).
+    sequenceFacture: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn().mockResolvedValue({}) },
     $transaction: jest.fn(),
   };
   prisma.$transaction.mockImplementation((fn: (tx: unknown) => unknown) => fn(prisma));

@@ -44,10 +44,11 @@ export class ControleInterneService {
 
   // Toute demande d'avoir : motif obligatoire, CEO prévenu. En deçà du seuil,
   // l'avoir est émis aussitôt ; au-delà, il attend la validation du CEO (la
-  // facture reste émise d'ici là).
+  // facture reste émise d'ici là). `projetId` null : facture sans projet
+  // (facture directe d'un lead, devis libre converti), cherchée par son id.
   async demanderAvoir(
     societeId: string,
-    projetId: string,
+    projetId: string | null,
     factureId: string,
     p: { motif: MotifAvoir; commentaire: string },
     acteur: Acteur,
@@ -55,7 +56,7 @@ export class ControleInterneService {
     const commentaire = p.commentaire.trim();
     if (commentaire.length < 5) throw new BadRequestException('Précisez le motif de l’avoir (5 caractères au moins).');
     const f = await this.prisma.facture.findFirst({
-      where: { id: factureId, projetId, societeId },
+      where: { id: factureId, societeId, ...(projetId && { projetId }) },
       select: {
         id: true,
         numero: true,
@@ -66,6 +67,7 @@ export class ControleInterneService {
         montantHt: true,
         tauxTva: true,
         projet: { select: { code: true } },
+        dossierCrm: { select: { code: true } },
       },
     });
     if (!f) throw new NotFoundException('Facture introuvable');
@@ -77,7 +79,7 @@ export class ControleInterneService {
     const montantTtc = ventilationTva(f.montantHt.toNumber(), f.tauxTva.toNumber()).montantTtc;
     const seuil = await this.reglages.regle<number>(societeId, 'seuil_validation_avoir_ceo');
     const ref = refFacture(f) ?? 'facture';
-    const libelle = `${ref} (${f.projet?.code ?? 'sans projet'}) · ${formatAmount(montantTtc)} TTC · ${LIBELLE_MOTIF_AVOIR[p.motif]}`;
+    const libelle = `${ref} (${f.projet?.code ?? f.dossierCrm?.code ?? 'sans projet'}) · ${formatAmount(montantTtc)} TTC · ${LIBELLE_MOTIF_AVOIR[p.motif]}`;
     const ceo = await this.notifications.titulairesRole(societeId, ROLE_CEO);
 
     if (montantTtc > seuil) {
@@ -96,19 +98,33 @@ export class ControleInterneService {
       });
       return { emis: false, seuil };
     }
-    const demande = await this.prisma.demandeAvoir.create({
-      data: {
-        societeId,
-        factureId,
-        motif: p.motif,
-        commentaire,
-        montantTtc,
-        demandeParId: acteur.userId,
-        statut: 'valide',
-        decideLe: new Date(),
+    // Demande validée écrite DANS la transaction de l'avoir : si l'avoir
+    // échoue, aucune demande « validée » ne reste sans avoir. Créée avant lui
+    // (ordre du journal : demande, puis avoir), l'avoir y est rattaché après.
+    let demandeId = '';
+    await this.facturation.emettreAvoir(societeId, factureId, acteur.userId, {
+      ...(projetId && { projetId }),
+      avant: async (tx) => {
+        const maintenant = new Date();
+        ({ id: demandeId } = await tx.demandeAvoir.create({
+          data: {
+            societeId,
+            factureId,
+            motif: p.motif,
+            commentaire,
+            montantTtc,
+            demandeParId: acteur.userId,
+            statut: 'valide',
+            demandeLe: maintenant,
+            decideLe: maintenant,
+          },
+          select: { id: true },
+        }));
+      },
+      apres: async (tx, avoirId) => {
+        await tx.demandeAvoir.update({ where: { id: demandeId }, data: { avoirId } });
       },
     });
-    await this.emettre(societeId, projetId, factureId, demande.id, acteur.userId);
     await this.notifications.envoyer({
       societeId,
       type: 'avoir_emis',
@@ -118,16 +134,6 @@ export class ControleInterneService {
       factureId,
     });
     return { emis: true, seuil };
-  }
-
-  private async emettre(societeId: string, projetId: string, factureId: string, demandeId: string, acteurId: string) {
-    await this.facturation.creerAvoir(societeId, projetId, factureId, acteurId);
-    const avoir = await this.prisma.facture.findFirst({
-      where: { factureOrigineId: factureId, estAvoir: true },
-      orderBy: { creeLe: 'desc' },
-      select: { id: true },
-    });
-    await this.prisma.demandeAvoir.update({ where: { id: demandeId }, data: { avoirId: avoir?.id ?? null } });
   }
 
   // Avoirs au-delà du seuil en attente : le CEO seulement.
@@ -183,18 +189,32 @@ export class ControleInterneService {
     if (d.demandeParId === acteur.userId)
       throw new ForbiddenException('Vous ne pouvez pas valider votre propre demande d’avoir.');
     if (!valide && !motifRefus?.trim()) throw new BadRequestException('Le motif du refus est obligatoire.');
-    const maj = await this.prisma.demandeAvoir.updateMany({
-      where: { id: d.id, statut: 'a_valider' },
-      data: {
-        statut: valide ? 'valide' : 'refuse',
-        decideParId: acteur.userId,
-        decideLe: new Date(),
-        motifRefus: valide ? '' : motifRefus!.trim(),
-      },
-    });
-    if (!maj.count) throw new ConflictException('Cette demande a déjà été décidée.');
-    if (valide && d.facture.projetId)
-      await this.emettre(societeId, d.facture.projetId, d.factureId, d.id, acteur.userId);
+    const decision = {
+      statut: valide ? ('valide' as const) : ('refuse' as const),
+      decideParId: acteur.userId,
+      decideLe: new Date(),
+      motifRefus: valide ? '' : motifRefus!.trim(),
+    };
+    if (valide) {
+      // Validation et avoir dans la même transaction : un avoir qui échoue
+      // laisse la demande « à valider », que le CEO peut redécider.
+      await this.facturation.emettreAvoir(societeId, d.factureId, acteur.userId, {
+        // Décision avant l'avoir (ordre du journal), avoir rattaché après.
+        avant: async (tx) => {
+          const maj = await tx.demandeAvoir.updateMany({ where: { id: d.id, statut: 'a_valider' }, data: decision });
+          if (!maj.count) throw new ConflictException('Cette demande a déjà été décidée.');
+        },
+        apres: async (tx, avoirId) => {
+          await tx.demandeAvoir.update({ where: { id: d.id }, data: { avoirId } });
+        },
+      });
+    } else {
+      const maj = await this.prisma.demandeAvoir.updateMany({
+        where: { id: d.id, statut: 'a_valider' },
+        data: decision,
+      });
+      if (!maj.count) throw new ConflictException('Cette demande a déjà été décidée.');
+    }
     const ref = refFacture(d.facture) ?? 'facture';
     await this.notifications.envoyer({
       societeId,

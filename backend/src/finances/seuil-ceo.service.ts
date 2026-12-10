@@ -90,7 +90,9 @@ export class SeuilCeoService {
         const dossierId = dossierDe(f);
         const propre = ventilationTva(f.montantHt.toNumber(), f.tauxTva.toNumber()).montantTtc;
         const ttc = devisId ? ttcDevis.get(devisId) : dossierId ? ttcDossier.get(dossierId) : undefined;
-        return [f.id, ttc ?? propre];
+        // Le plus grand des deux (audit du 07/11/2026) : un brouillon modifié
+        // au-delà de son offre (conversion, tranche) ne passe pas sous le seuil.
+        return [f.id, Math.max(ttc ?? 0, propre)];
       }),
     );
   }

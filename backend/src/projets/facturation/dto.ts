@@ -12,13 +12,14 @@ import {
   IsOptional,
   IsString,
   Matches,
-  ValidateIf,
   Max,
   MaxLength,
   Min,
-  ValidateNested,
   MinLength,
+  ValidateIf,
+  ValidateNested,
 } from 'class-validator';
+import { MONTANT_ENTIER } from '../../commun/montant';
 import { ModePaiement } from '@prisma/client';
 import { UrlFichierJoint } from '../../commun/fichier-joint';
 
@@ -28,7 +29,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 // n'est pas dans le body : il découle de la nature du projet (cadrage §2). Le
 // `jalon` non plus : une facture d'échéancier passe par POST …/factures/echeancier.
 export class CreerFactureDto {
-  @IsOptional() @IsNumber() @Min(0) montantHt?: number;
+  @IsOptional() @IsInt({ message: MONTANT_ENTIER }) @Min(0) montantHt?: number;
   @IsOptional() @IsNumber() @Min(0) @Max(100) tauxTva?: number;
   @IsOptional() @Matches(DATE) echeanceLe?: string | null;
   @IsOptional() @IsString() @MaxLength(200) libelle?: string;
@@ -37,16 +38,16 @@ export class CreerFactureDto {
 // PATCH …/factures/:id — modification d'un BROUILLON uniquement (409 sinon,
 // cadrage §5 : une facture émise se corrige par un avoir).
 export class PatchFactureDto {
-  @IsOptional() @IsNumber() @Min(0) montantHt?: number;
+  @IsOptional() @IsInt({ message: MONTANT_ENTIER }) @Min(0) montantHt?: number;
   @IsOptional() @IsNumber() @Min(0) @Max(100) tauxTva?: number;
   @IsOptional() @Matches(DATE) echeanceLe?: string | null;
   @IsOptional() @IsString() @MaxLength(200) libelle?: string;
 }
 
 class MontantsJalonsDto {
-  @IsNumber() @Min(0) signature!: number;
-  @IsNumber() @Min(0) avant_projet!: number;
-  @IsNumber() @Min(0) livraison!: number;
+  @IsInt({ message: MONTANT_ENTIER }) @Min(0) signature!: number;
+  @IsInt({ message: MONTANT_ENTIER }) @Min(0) avant_projet!: number;
+  @IsInt({ message: MONTANT_ENTIER }) @Min(0) livraison!: number;
 }
 
 class EcheancesJalonsDto {
@@ -75,7 +76,7 @@ export class CreerEcheancierDto {
 // POST …/factures/:id/paiements — un versement reçu sur une facture émise.
 export class AjouterPaiementDto {
   @Matches(DATE) date!: string;
-  @IsNumber() @Min(1) montant!: number;
+  @IsInt({ message: MONTANT_ENTIER }) @Min(1) montant!: number;
   @IsOptional() @IsEnum(ModePaiement) mode?: ModePaiement;
   @IsOptional() @IsString() @MaxLength(120) reference?: string;
 }
@@ -88,7 +89,7 @@ class PieceFactureBureauDto {
 }
 export class FactureBureauDto {
   @IsString() @MinLength(2, { message: 'Indiquez le bureau d’études.' }) @MaxLength(120) bureau!: string;
-  @IsNumber() @Min(1, { message: 'Le montant HT doit être positif.' }) montantHt!: number;
+  @IsInt({ message: MONTANT_ENTIER }) @Min(1, { message: 'Le montant HT doit être positif.' }) montantHt!: number;
   @IsOptional() @ValidateNested() @Type(() => PieceFactureBureauDto) fichier?: PieceFactureBureauDto | null;
 }
 
@@ -118,7 +119,7 @@ export class RefacturerEtudesDto {
 // diagnostic CO0 au forfait ». Lignes libres (désignation + montant HT).
 export class LigneFactureDirecteDto {
   @IsString() @MaxLength(200) designation!: string;
-  @IsNumber() @Min(1) @Max(100_000_000_000) montantHt!: number;
+  @IsInt({ message: MONTANT_ENTIER }) @Min(1) @Max(100_000_000_000) montantHt!: number;
 }
 
 export class CreerFactureDirecteDto {

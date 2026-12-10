@@ -35,7 +35,7 @@ import { NotificationsService } from '../../notifications/notifications.service'
 import { SeuilCeoService } from '../../finances/seuil-ceo.service';
 import { exigerMoisOuvert } from './cloture';
 import { formeDe } from '../../crm/fiche-programme';
-import { prochainNumeroLegal, verrouillerNumerotation } from './numerotation-base';
+import { memoriserNumeroLegal, prochainNumeroLegal, verrouillerNumerotation } from './numerotation-base';
 import { formatAmount, formatMonthYear, ROLE_CFO, todayIso } from '@hub/domain';
 
 // Facturation client — module admin-only (le contrôleur ne marque aucun
@@ -95,25 +95,32 @@ export class FacturationService {
     if (projet.nature !== 'mandat_client') {
       throw new UnprocessableEntityException("L'échéancier par jalon ne concerne que les mandats client.");
     }
-    const dejaUnEcheancier = await this.prisma.facture.count({
-      where: { projetId, jalon: { not: null } },
-    });
-    if (dejaUnEcheancier > 0) {
-      throw new ConflictException('Un échéancier existe déjà pour ce projet.');
-    }
-
     const tauxTva = dto.tauxTva ?? TAUX_TVA_DEFAUT;
-    await this.prisma.facture.createMany({
-      data: JALONS_FACTURE.map((j) => ({
-        societeId,
-        projetId,
-        type: typeFactureDepuisNature(projet.nature), // = honoraires (mandat client)
-        jalon: j.cle,
-        montantHt: dto.montants[j.cle],
-        tauxTva,
-        echeanceLe: dto.echeances?.[j.cle] ?? null,
-        libelle: j.libelle,
-      })),
+    // Projet verrouillé en tête de transaction (seul updatedAt est écrit) : deux
+    // envois simultanés passent l'un après l'autre, le second voit
+    // l'échéancier du premier et est refusé (diagnostic du 10/12/2026). Pas de
+    // contrainte unique (projet, jalon) : un avoir porte aussi le jalon de la
+    // facture qu'il corrige.
+    await this.prisma.$transaction(async (tx) => {
+      await tx.projet.updateMany({ where: { id: projetId, societeId }, data: { updatedAt: new Date() } });
+      const dejaUnEcheancier = await tx.facture.count({
+        where: { projetId, jalon: { not: null } },
+      });
+      if (dejaUnEcheancier > 0) {
+        throw new ConflictException('Un échéancier existe déjà pour ce projet.');
+      }
+      await tx.facture.createMany({
+        data: JALONS_FACTURE.map((j) => ({
+          societeId,
+          projetId,
+          type: typeFactureDepuisNature(projet.nature), // = honoraires (mandat client)
+          jalon: j.cle,
+          montantHt: dto.montants[j.cle],
+          tauxTva,
+          echeanceLe: dto.echeances?.[j.cle] ?? null,
+          libelle: j.libelle,
+        })),
+      });
     });
     return this.formater(projetId);
   }
@@ -129,13 +136,15 @@ export class FacturationService {
       );
     }
 
-    const data: Prisma.FactureUpdateInput = {};
+    const data: Prisma.FactureUpdateManyMutationInput = {};
     if (dto.montantHt !== undefined) data.montantHt = dto.montantHt;
     if (dto.tauxTva !== undefined) data.tauxTva = dto.tauxTva;
     if (dto.echeanceLe !== undefined) data.echeanceLe = dto.echeanceLe;
     if (dto.libelle !== undefined) data.libelle = dto.libelle.trim();
 
-    await this.prisma.facture.update({ where: { id: facture.id }, data });
+    // Conditionné sur « brouillon » : une émission arrivée entre-temps gagne.
+    const { count } = await this.prisma.facture.updateMany({ where: { id: facture.id, statut: 'brouillon' }, data });
+    if (count === 0) throw new ConflictException('Facture émise — non modifiable. Créez un avoir pour la corriger.');
     return this.formater(projetId);
   }
 
@@ -174,16 +183,37 @@ export class FacturationService {
   async supprimer(societeId: string, projetId: string, factureId: string) {
     await chargerProjet(this.prisma, societeId, projetId);
     const facture = await this.brouillon(projetId, factureId);
-    await this.prisma.facture.delete({ where: { id: facture.id } });
+    await this.supprimerBrouillon(facture);
     return this.formater(projetId);
   }
 
   // Correction d'une facture émise (cadrage §5) : on n'édite pas, on émet un
   // avoir qui la porte en négatif et bascule l'originale en « annulée ».
   async creerAvoir(societeId: string, projetId: string, factureId: string, acteurId: string) {
-    const projet = await chargerProjet(this.prisma, societeId, projetId);
+    await chargerProjet(this.prisma, societeId, projetId);
+    await this.emettreAvoir(societeId, factureId, acteurId, { projetId });
+    return this.formater(projetId);
+  }
+
+  // Avoir d'une facture émise, avec ou sans projet (facture directe d'un lead,
+  // devis libre converti — audit du 07/11/2026). `projetId` restreint la
+  // recherche à ce projet (route du projet). `avant` et `apres` s'exécutent
+  // dans la transaction de l'avoir : la décision du contrôle interne est écrite
+  // avec lui, ou pas du tout — `avant` pour qu'elle précède l'avoir dans le
+  // journal (ADR 0002), `apres` pour y rattacher l'avoir. Renvoie son id.
+  async emettreAvoir(
+    societeId: string,
+    factureId: string,
+    acteurId: string,
+    options: {
+      projetId?: string;
+      avant?: (tx: Prisma.TransactionClient) => Promise<void>;
+      apres?: (tx: Prisma.TransactionClient, avoirId: string) => Promise<void>;
+    } = {},
+  ): Promise<string> {
     const facture = await this.prisma.facture.findFirst({
-      where: { id: factureId, projetId, societeId },
+      where: { id: factureId, societeId, ...(options.projetId && { projetId: options.projetId }) },
+      include: { projet: { select: { code: true } }, dossierCrm: { select: { code: true } } },
     });
     if (!facture) throw new NotFoundException('Facture introuvable');
     if (facture.estAvoir) {
@@ -192,8 +222,12 @@ export class FacturationService {
     if (facture.statut !== 'emise') {
       throw new ConflictException('Seule une facture émise peut être annulée par un avoir.');
     }
+    // Code du dossier pour la référence : celui du projet, sinon du dossier CRM.
+    const codeDossier = facture.projet?.code ?? facture.dossierCrm?.code ?? null;
 
-    await this.avecSequence(societeId, projet.code, async (tx, seq) => {
+    let avoirId = '';
+    await this.avecSequence(societeId, codeDossier, async (tx, seq) => {
+      if (options.avant) await options.avant(tx);
       // Annulation conditionnée sur `statut` : deux avoirs concurrents sur la
       // même facture sont exclus (le 2ᵉ voit statut ≠ emise).
       const r = await tx.facture.updateMany({
@@ -201,10 +235,12 @@ export class FacturationService {
         data: { statut: 'annulee', annuleeLe: new Date() },
       });
       if (r.count === 0) throw new ConflictException('Facture déjà annulée.');
-      await tx.facture.create({
+      const avoir = await tx.facture.create({
         data: {
           societeId,
-          projetId,
+          projetId: facture.projetId,
+          // Suit sa facture directe à l'Onboard (rattachée au projet avec elle).
+          dossierCrmId: facture.dossierCrmId,
           ...seq,
           statut: 'emise',
           estAvoir: true,
@@ -217,9 +253,12 @@ export class FacturationService {
           factureOrigineId: facture.id,
           libelle: `Avoir sur ${refFacture(facture)}`,
         },
+        select: { id: true },
       });
+      avoirId = avoir.id;
+      if (options.apres) await options.apres(tx, avoir.id);
     });
-    return this.formater(projetId);
+    return avoirId;
   }
 
   async ajouterPaiement(
@@ -242,19 +281,46 @@ export class FacturationService {
       throw new ConflictException('Seule une facture émise reçoit des paiements.');
     }
     await exigerMoisOuvert(this.prisma, societeId, dto.date, 'un paiement daté de ce mois');
-
-    await this.prisma.paiement.create({
-      data: {
-        factureId: facture.id,
-        date: dto.date,
-        montant: dto.montant,
-        mode: dto.mode ?? null,
-        reference: dto.reference?.trim() ?? '',
-        creeParId: acteurId,
-      },
-    });
-    await this.signalerSiPayee(facture.id, Number(dto.montant), acteurId);
+    await this.enregistrerPaiement(facture.id, dto, acteurId);
     return this.formater(projetId);
+  }
+
+  // Paiement plafonné au reste à payer (décision du 07/11/2026 : un
+  // trop-perçu est refusé). La facture est verrouillée en tête de transaction
+  // (mise à jour neutre conditionnée sur « émise ») : deux saisies simultanées
+  // passent l'une après l'autre, la seconde voit la première.
+  private async enregistrerPaiement(factureId: string, dto: AjouterPaiementDto, acteurId: string) {
+    await this.prisma.$transaction(async (tx) => {
+      const verrou = await tx.facture.updateMany({
+        where: { id: factureId, statut: 'emise' },
+        data: { statut: 'emise' },
+      });
+      if (verrou.count === 0) throw new ConflictException('Seule une facture émise reçoit des paiements.');
+      const f = await tx.facture.findUniqueOrThrow({
+        where: { id: factureId },
+        select: { montantHt: true, tauxTva: true, paiements: { select: { montant: true } } },
+      });
+      const { montantTtc } = ventilationTva(f.montantHt.toNumber(), f.tauxTva.toNumber());
+      const reste = montantTtc - f.paiements.reduce((t, p) => t + p.montant.toNumber(), 0);
+      if (dto.montant > reste) {
+        throw new ConflictException(
+          reste > 0
+            ? `Le paiement dépasse le reste à payer (${formatAmount(reste)}).`
+            : 'Cette facture est déjà entièrement payée.',
+        );
+      }
+      await tx.paiement.create({
+        data: {
+          factureId,
+          date: dto.date,
+          montant: dto.montant,
+          mode: dto.mode ?? null,
+          reference: dto.reference?.trim() ?? '',
+          creeParId: acteurId,
+        },
+      });
+    });
+    await this.signalerSiPayee(factureId, Number(dto.montant), acteurId);
   }
 
   async supprimerPaiement(
@@ -611,9 +677,23 @@ export class FacturationService {
       await this.supprimer(societeId, f.projetId, factureId);
       return { ok: true };
     }
-    const { count } = await this.prisma.facture.deleteMany({ where: { id: f.id, statut: 'brouillon' } });
-    if (count === 0) throw new ConflictException('Facture émise — non modifiable. Créez un avoir pour la corriger.');
+    await this.supprimerBrouillon(f);
     return { ok: true };
+  }
+
+  // Suppression d'un brouillon, conditionnée sur son statut (une émission
+  // concurrente gagne). Brouillon né d'une conversion : son devis redevient
+  // « accepté », pour pouvoir être converti à nouveau.
+  private async supprimerBrouillon(f: { id: string; devisOrigineId: string | null }) {
+    await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.facture.deleteMany({ where: { id: f.id, statut: 'brouillon' } });
+      if (count === 0) throw new ConflictException('Facture émise — non modifiable. Créez un avoir pour la corriger.');
+      if (f.devisOrigineId)
+        await tx.devis.updateMany({
+          where: { id: f.devisOrigineId, statut: 'transforme' },
+          data: { statut: 'accepte' },
+        });
+    });
   }
 
   async ajouterPaiementParId(societeId: string, factureId: string, dto: AjouterPaiementDto, acteurId: string) {
@@ -625,17 +705,7 @@ export class FacturationService {
     if (f.estAvoir) throw new ConflictException('Un avoir ne reçoit pas de paiement.');
     if (f.statut !== 'emise') throw new ConflictException('Seule une facture émise reçoit des paiements.');
     await exigerMoisOuvert(this.prisma, societeId, dto.date, 'un paiement daté de ce mois');
-    await this.prisma.paiement.create({
-      data: {
-        factureId: f.id,
-        date: dto.date,
-        montant: dto.montant,
-        mode: dto.mode ?? null,
-        reference: dto.reference?.trim() ?? '',
-        creeParId: acteurId,
-      },
-    });
-    await this.signalerSiPayee(f.id, Number(dto.montant), acteurId);
+    await this.enregistrerPaiement(f.id, dto, acteurId);
     return this.factureCentrale(societeId, factureId);
   }
 
@@ -736,12 +806,14 @@ export class FacturationService {
     return { envoye };
   }
 
-  // Émission directe depuis un devis accepté (cf. DevisService.convertir,
-  // module src/devis) : le client a déjà accepté, il n'y a pas de brouillon à
-  // faire valider — la facture naît émise. `devisOrigineId` porte la
-  // traçabilité vers le détail ligne par ligne du devis (Facture reste à
-  // montant unique, cf. cadrage « Devis » — jamais de refonte de ce système
-  // déjà livré et testé pour lui ajouter des lignes).
+  // Conversion d'un devis accepté (cf. DevisService.convertir, module
+  // src/devis) : la facture naît BROUILLON (décision du 07/11/2026) et suit
+  // ensuite le circuit d'émission habituel — validation CFO, contresignature
+  // du CEO au-delà du seuil, échéance posée à l'émission. Le devis passe à
+  // « transformé » dans la même transaction, seulement s'il est encore
+  // « accepté » : un double clic ne crée pas deux factures. `devisOrigineId`
+  // porte la traçabilité vers le détail ligne par ligne du devis (Facture
+  // reste à montant unique, cf. cadrage « Devis »).
   async creerDepuisDevis(
     societeId: string,
     data: {
@@ -752,32 +824,28 @@ export class FacturationService {
       tauxTva: number;
       devisOrigineId: string;
     },
-    acteurId: string,
   ): Promise<string> {
-    let factureId = '';
-    const projet = data.projetId
-      ? await this.prisma.projet.findUnique({ where: { id: data.projetId }, select: { code: true } })
-      : null;
-    await this.avecSequence(societeId, projet?.code ?? null, async (tx, seq) => {
+    return this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.devis.updateMany({
+        where: { id: data.devisOrigineId, societeId, statut: 'accepte' },
+        data: { statut: 'transforme' },
+      });
+      if (count === 0) throw new ConflictException('Ce devis a déjà été converti en facture.');
       const f = await tx.facture.create({
         data: {
           societeId,
           projetId: data.projetId,
-          ...seq,
           type: data.type,
-          statut: 'emise',
+          statut: 'brouillon',
           libelle: data.libelle,
           montantHt: data.montantHt,
           tauxTva: data.tauxTva,
-          emiseLe: new Date(),
-          emiseParId: acteurId,
           devisOrigineId: data.devisOrigineId,
         },
+        select: { id: true },
       });
-      factureId = f.id;
+      return f.id;
     });
-    await this.signalerFacture(factureId, 'facture_emise', acteurId);
-    return factureId;
   }
 
   // Étape H2 — au passage du dossier à « onboard » (appelé DANS la transaction
@@ -1114,6 +1182,7 @@ export class FacturationService {
             ? await tx.facture.aggregate({ where: { societeId, codeDossier }, _max: { rangDossier: true } })
             : null;
           const legal = await prochainNumeroLegal(tx, societeId, annee);
+          await memoriserNumeroLegal(tx, societeId, legal);
           await action(tx, {
             numero: (max._max.numero ?? 0) + 1,
             codeDossier,

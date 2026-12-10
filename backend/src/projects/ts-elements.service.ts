@@ -61,4 +61,25 @@ export class TsElementsService {
       return task;
     });
   }
+
+  // Retrait d'un élément tout juste ajouté dont l'avenant n'a pas pu être
+  // écrit (diagnostic du 10/12/2026) : sans lui, la tâche resterait sans
+  // avenant, et une nouvelle décision du CTO en créerait une seconde. Seule
+  // une tâche TS encore sans avenant est retirée, avec ses heures du budget.
+  async cancel(projectId: string, taskId: string) {
+    await this.prisma.$transaction(async (tx) => {
+      const task = await tx.tacheProjet.findFirst({
+        where: { id: taskId, projetId: projectId, devisTsId: null, cle: { startsWith: 'ts_' } },
+        select: { heures: true },
+      });
+      if (!task) return;
+      await tx.tacheProjet.delete({ where: { id: taskId } });
+      if (task.heures && !task.heures.isZero()) {
+        await tx.projet.update({
+          where: { id: projectId },
+          data: { budgetHeures: { decrement: task.heures.toNumber() } },
+        });
+      }
+    });
+  }
 }

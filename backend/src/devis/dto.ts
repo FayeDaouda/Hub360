@@ -2,9 +2,9 @@ import { Type } from 'class-transformer';
 import {
   IsArray,
   IsIn,
-  IsObject,
   IsInt,
   IsNumber,
+  IsObject,
   IsOptional,
   IsString,
   Matches,
@@ -14,6 +14,7 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { MONTANT_ENTIER } from '../commun/montant';
 
 import { REMISES_OFFRE, type RemiseOffre } from './domaine';
 
@@ -31,7 +32,7 @@ export class LigneDevisDto {
   // par le serveur ; planches imposées par le dossier pour une offre CRM.
   @IsOptional() @IsInt() @Min(1) surfaceM2?: number;
   @IsOptional() @IsInt() @Min(1) planches?: number;
-  @IsNumber() @Min(0) prixUnitaire!: number;
+  @IsInt({ message: MONTANT_ENTIER }) @Min(0) prixUnitaire!: number;
   @IsOptional() @IsNumber() @Min(0) @Max(100) tauxTva?: number;
 }
 

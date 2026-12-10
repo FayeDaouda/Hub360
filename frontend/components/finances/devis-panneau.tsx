@@ -20,6 +20,8 @@ type Props = {
   document: DocumentFacturationProps | null;
   droits: { devisEcriture: boolean; devisValidation: boolean; facturesEcriture: boolean };
   onMaj: () => void; // recharge les listes
+  // Conversion faite : ouvre la facture brouillon créée.
+  onFactureCreee: (factureId: string) => void;
   onClose: () => void;
   onTelecharger: () => void;
 };
@@ -27,7 +29,16 @@ type Props = {
 // Devis en panneau latéral (Finances) : document et gestes selon le statut.
 // Une offre de dossier se prépare et se soumet au CFO depuis le CRM (lien) ;
 // un devis libre s'envoie, se marque accepté ou refusé, puis se convertit.
-export function DevisPanneau({ slug, devis: d, document, droits, onMaj, onClose, onTelecharger }: Props) {
+export function DevisPanneau({
+  slug,
+  devis: d,
+  document,
+  droits,
+  onMaj,
+  onFactureCreee,
+  onClose,
+  onTelecharger,
+}: Props) {
   const confirmer = useConfirmer();
   const [enCours, setEnCours] = useState(false);
   const [erreur, setErreur] = useState<string | null>(null);
@@ -149,9 +160,14 @@ export function DevisPanneau({ slug, devis: d, document, droits, onMaj, onClose,
             onClick={async () =>
               (await confirmer({
                 titre: 'Convertir ce devis en facture ?',
-                message: 'La facture est émise tout de suite, avec un numéro définitif.',
-                confirmer: 'Convertir',
-              })) && agir(() => convertirDevis(slug, d.id), onClose)
+                message:
+                  'Une facture brouillon sera créée dans Factures, à valider par le CFO. Elle recevra son numéro définitif à l’émission.',
+                confirmer: 'Créer la facture brouillon',
+              })) &&
+              agir(async () => {
+                const { factureId } = await convertirDevis(slug, d.id);
+                onFactureCreee(factureId);
+              })
             }
           >
             <ReceiptText size={14} aria-hidden /> Convertir en facture

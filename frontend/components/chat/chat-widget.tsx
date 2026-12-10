@@ -38,6 +38,11 @@ export function ChatWidget({ slug, moiId, ecriture = true }: { slug: string; moi
   const [messages, setMessages] = useState<MessageChat[]>([]);
   const [curseur, setCurseur] = useState<string | null>(null);
   const [chargement, setChargement] = useState(false);
+  // Panne de chargement (réseau, serveur) : annoncée avec « Réessayer », au
+  // lieu d'une liste ou d'une conversation vide (diagnostic du 10/12/2026).
+  const [panneCanaux, setPanneCanaux] = useState(false);
+  // Quel chargement des messages a échoué : « Réessayer » rejoue celui-là.
+  const [panneMessages, setPanneMessages] = useState<'fil' | 'anciens' | null>(null);
   const [envoiEnCours, setEnvoiEnCours] = useState(false);
   const [vue, setVue] = useState<VueChat>('liste');
   const [annuaire, setAnnuaire] = useState<MembreAnnuaire[] | null>(null);
@@ -57,8 +62,11 @@ export function ChatWidget({ slug, moiId, ecriture = true }: { slug: string; moi
 
   const rafraichirCanaux = useCallback(() => {
     getCanaux(slug)
-      .then(setCanaux)
-      .catch(() => {});
+      .then((liste) => {
+        setCanaux(liste);
+        setPanneCanaux(false);
+      })
+      .catch(() => setPanneCanaux(true));
   }, [slug]);
 
   useEffect(() => {
@@ -160,9 +168,10 @@ export function ChatWidget({ slug, moiId, ecriture = true }: { slug: string; moi
     getCanaux(slug)
       .then((liste) => {
         setCanaux(liste);
+        setPanneCanaux(false);
         if (liste.some((c) => c.id === id)) choisirCanal(id, messageId);
       })
-      .catch(() => {});
+      .catch(() => setPanneCanaux(true));
   }
 
   // Clic sur une notification de mention ou de groupe, ou sur une notification
@@ -205,6 +214,7 @@ export function ChatWidget({ slug, moiId, ecriture = true }: { slug: string; moi
     setCurseur(null);
     setLectures([]);
     setMessageCible(messageId ?? null);
+    setPanneMessages(null);
     setChargement(true);
     getLectures(slug, id)
       .then(setLectures)
@@ -214,7 +224,7 @@ export function ChatWidget({ slug, moiId, ecriture = true }: { slug: string; moi
         setMessages(p.messages);
         setCurseur(p.curseurSuivant);
       })
-      .catch(() => {})
+      .catch(() => setPanneMessages('fil'))
       .finally(() => setChargement(false));
     marquerCanalLu(slug, id).catch(() => {});
     setCanaux((cs) => cs.map((c) => (c.id === id ? { ...c, nonLus: 0 } : c)));
@@ -223,12 +233,13 @@ export function ChatWidget({ slug, moiId, ecriture = true }: { slug: string; moi
   function chargerPlus() {
     if (!canalActifId || !curseur || chargement) return;
     setChargement(true);
+    setPanneMessages(null);
     getMessages(slug, canalActifId, curseur)
       .then((p) => {
         setMessages((ms) => [...p.messages, ...ms]);
         setCurseur(p.curseurSuivant);
       })
-      .catch(() => {})
+      .catch(() => setPanneMessages('anciens'))
       .finally(() => setChargement(false));
   }
 
@@ -292,6 +303,14 @@ export function ChatWidget({ slug, moiId, ecriture = true }: { slug: string; moi
             messages={messages}
             curseur={curseur}
             chargement={chargement}
+            panneCanaux={panneCanaux}
+            panneMessages={panneMessages !== null}
+            onReessayerCanaux={rafraichirCanaux}
+            onReessayerMessages={() => {
+              if (!canalActifId) return;
+              if (panneMessages === 'anciens') chargerPlus();
+              else choisirCanal(canalActifId, messageCible ?? undefined);
+            }}
             envoiEnCours={envoiEnCours}
             vue={vue}
             annuaire={annuaire}

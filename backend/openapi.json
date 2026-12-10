@@ -3218,6 +3218,47 @@
         ]
       }
     },
+    "/api/societes/{slug}/factures/{id}/avoir": {
+      "post": {
+        "operationId": "FacturationCentraleController_avoir",
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DemandeAvoirDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "FacturationCentrale"
+        ]
+      }
+    },
     "/api/societes/{slug}/factures/{id}/paiements": {
       "post": {
         "operationId": "FacturationCentraleController_paiement",
@@ -13324,14 +13365,14 @@
         "type": "object",
         "properties": {
           "motif": {
-            "type": "string",
             "enum": [
               "annulation_prestation",
               "autre",
               "erreur_facturation",
               "litige_client",
               "remise_commerciale"
-            ]
+            ],
+            "type": "string"
           },
           "commentaire": {
             "type": "string",

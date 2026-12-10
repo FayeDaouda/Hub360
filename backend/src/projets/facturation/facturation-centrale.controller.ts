@@ -11,6 +11,7 @@ import {
   AjouterPaiementDto,
   CreerFactureDirecteDto,
   DecisionAvoirDto,
+  DemandeAvoirDto,
   FormatNumerotationDto,
   ProfilFacturationDto,
   ReouvertureDto,
@@ -154,6 +155,16 @@ export class FacturationCentraleController {
   @ValidationCeoAuDelaDuSeuil('facture', 'id', { exclusif: true })
   emettre(@Req() req: R, @Param('id', ParseUUIDPipe) id: string) {
     return this.facturation.emettreParId(req.user.societeId, id, req.user.userId);
+  }
+
+  // Avoir motivé par l'id de la facture, avec ou sans projet (facture directe
+  // d'un lead, devis libre converti) : mêmes gardes que la route du projet.
+  @Post(':id/avoir')
+  @RequiertPermission('finances_factures', 'validation')
+  @ValidationCeoAuDelaDuSeuil('facture', 'id')
+  async avoir(@Req() req: R, @Param('id', ParseUUIDPipe) id: string, @Body() dto: DemandeAvoirDto) {
+    await this.controle.demanderAvoir(req.user.societeId, null, id, dto, req.user);
+    return this.facturation.factureCentrale(req.user.societeId, id);
   }
 
   @Delete(':id')

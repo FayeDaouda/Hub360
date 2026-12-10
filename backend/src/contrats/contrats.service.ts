@@ -30,6 +30,31 @@ const AVEC_DETAIL = {
 const OFFRE_RETENUE: StatutDevis[] = ['accepte', 'transforme'];
 
 type ContratDetail = Prisma.ContratGetPayload<{ include: typeof AVEC_DETAIL }>;
+
+// Ce que la fiche du contrat affiche : jamais le document sur mesure, le scan
+// ni les pièces des annexes (data URI de plusieurs Mo), servis à part par
+// leurs routes (diagnostic du 10/12/2026).
+const CONTRAT_ECRAN = {
+  id: true,
+  mode: true,
+  statut: true,
+  contenu: true,
+  montantOffreHt: true,
+  signataireNom: true,
+  signataireFonction: true,
+  documentNom: true,
+  dateEnvoi: true,
+  signeLe: true,
+  modeSignature: true,
+  signeParNom: true,
+  signatureTrace: true,
+  scanNom: true,
+  annexes: {
+    orderBy: { ordre: 'asc' },
+    select: { id: true, libelle: true, automatique: true, statut: true, fichierNom: true },
+  },
+} satisfies Prisma.ContratSelect;
+type ContratEcran = Prisma.ContratGetPayload<{ select: typeof CONTRAT_ECRAN }>;
 type LigneMontant = { tauxTva: Prisma.Decimal; quantite: Prisma.Decimal; prixUnitaire: Prisma.Decimal };
 type SignatairesSociete = {
   contratSignataireNom: string | null;
@@ -78,7 +103,7 @@ export class ContratsService {
     const dossier = await this.prisma.dossierCrm.findFirst({
       where: { id: dossierId, societeId },
       include: {
-        contrat: { include: AVEC_DETAIL },
+        contrat: { select: CONTRAT_ECRAN },
         offres: { where: { statut: { in: OFFRE_RETENUE } }, include: { lignes: true }, take: 1 },
         societe: true,
       },
@@ -280,10 +305,12 @@ export class ContratsService {
   async retirerEnvoi(societeId: string, dossierId: string) {
     const c = await this.charger(societeId, dossierId);
     if (c.statut !== 'envoye') throw new ConflictException('Seul un contrat envoyé non signé se retire.');
-    await this.prisma.contrat.update({
-      where: { id: c.id },
+    // Conditionné sur le statut : une signature arrivée entre-temps gagne.
+    const { count } = await this.prisma.contrat.updateMany({
+      where: { id: c.id, statut: 'envoye' },
       data: { statut: 'brouillon', tokenPublicHash: null, dateEnvoi: null },
     });
+    if (count === 0) throw new ConflictException('Ce contrat vient d’être signé — il ne se retire plus.');
     return this.get(societeId, dossierId);
   }
 
@@ -292,8 +319,9 @@ export class ContratsService {
     const c = await this.charger(societeId, dossierId);
     if (c.statut === 'signe') throw new ConflictException('Ce contrat est déjà signé.');
     if (c.statut === 'brouillon') this.exigerPret(c);
-    await this.prisma.contrat.update({
-      where: { id: c.id },
+    // Conditionné sur le statut lu : une autre signature arrivée entre-temps gagne.
+    const { count } = await this.prisma.contrat.updateMany({
+      where: { id: c.id, statut: c.statut },
       data: {
         statut: 'signe',
         signeLe: new Date(),
@@ -303,6 +331,7 @@ export class ContratsService {
         tokenPublicHash: null,
       },
     });
+    if (count === 0) throw new ConflictException('Ce contrat vient de changer — rechargez la page.');
     await this.notifierSignature(societeId, dossierId, userId);
     return this.get(societeId, dossierId);
   }
@@ -355,8 +384,10 @@ export class ContratsService {
   async signerPublic(token: string, dto: SignerContratDto, ip: string | null) {
     const c = await this.chargerParToken(token);
     if (c.statut !== 'envoye') throw new ConflictException('Ce contrat n’attend pas de signature.');
+    // Lié au jeton présenté : un contrat retiré puis renvoyé entre-temps (autre
+    // lien, contenu peut-être modifié) n'est pas signé par l'ancien lien.
     const { count } = await this.prisma.contrat.updateMany({
-      where: { id: c.id, statut: 'envoye' },
+      where: { id: c.id, statut: 'envoye', tokenPublicHash: hacherJeton(token) },
       data: {
         statut: 'signe',
         signeLe: new Date(),
@@ -366,7 +397,8 @@ export class ContratsService {
         signeIp: ip,
       },
     });
-    if (count === 0) throw new ConflictException('Ce contrat vient d’être signé.');
+    if (count === 0)
+      throw new ConflictException('Ce lien n’est plus valable : le contrat vient d’être signé ou renvoyé.');
     await this.notifierSignature(c.societeId, c.dossierCrmId, null);
     return this.getPublic(token);
   }
@@ -533,7 +565,7 @@ export class ContratsService {
     return c;
   }
 
-  private formater(c: ContratDetail) {
+  private formater(c: ContratEcran) {
     return {
       id: c.id,
       mode: c.mode,

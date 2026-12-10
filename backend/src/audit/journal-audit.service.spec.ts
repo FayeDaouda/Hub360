@@ -282,6 +282,30 @@ describe('JournalAuditService', () => {
   });
 });
 
+describe('JournalAuditService · interventions de l’Administrateur HUB', () => {
+  it('lit les interventions sans l’archive des suppressions (copie complète, lourde)', async () => {
+    const s = svc();
+    await s.journal(
+      { userId: 'U1', societeId: 'S1', role: 'CFO', adminHub: true, permissions: { 'pilotage.journal': 'LEVS' } },
+      '2026-10-01',
+      '2026-10-14',
+    );
+    const prisma = (s as unknown as { prisma: { interventionHub: { findMany: jest.Mock } } }).prisma;
+    const { select } = prisma.interventionHub.findMany.mock.calls[0][0];
+    expect(select).toEqual({
+      id: true,
+      type: true,
+      cible: true,
+      detail: true,
+      motif: true,
+      parId: true,
+      createdAt: true,
+      ordreJournal: true,
+    });
+    expect(select).not.toHaveProperty('archive');
+  });
+});
+
 describe('periode', () => {
   const MAINTENANT = new Date('2026-10-15T10:00:00Z');
   it('30 derniers jours par défaut, fin incluse', () => {

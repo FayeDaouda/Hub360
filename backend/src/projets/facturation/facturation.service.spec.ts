@@ -135,13 +135,22 @@ function mockPrisma() {
     updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     count: jest.fn().mockResolvedValue(0),
     delete: jest.fn(),
+    deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
     aggregate: jest.fn().mockResolvedValue({ _max: { numero: 0 } }),
+    // Relecture sous verrou au paiement : TTC 1 180 000, rien payé par défaut.
+    findUniqueOrThrow: jest.fn().mockResolvedValue({ montantHt: dec(1_000_000), tauxTva: dec(18), paiements: [] }),
+    // Notification « facture payée » (jamais bloquante) : rien à signaler par défaut.
+    findUnique: jest.fn().mockResolvedValue(null),
   };
   const paiement = { create: jest.fn(), deleteMany: jest.fn(), findFirst: jest.fn(), delete: jest.fn() };
+  // Devis d'origine d'une conversion (creerDepuisDevis, suppression du brouillon).
+  const devis = { updateMany: jest.fn().mockResolvedValue({ count: 1 }) };
   const paiementSupprime = { create: jest.fn() };
   const projet = {
     findFirst: jest.fn().mockResolvedValue(PROJET_MANDAT),
     findUniqueOrThrow: jest.fn().mockResolvedValue({ phase: 'avant_projet' }),
+    // Verrou de l'échéancier (mise à jour neutre en tête de transaction).
+    updateMany: jest.fn().mockResolvedValue({ count: 1 }),
   };
   // Lignes SU / EX d'offre (facturation mensuelle, étape H2) : aucune par défaut.
   const ligneDevis = { findMany: jest.fn().mockResolvedValue([]) };
@@ -163,11 +172,14 @@ function mockPrisma() {
     societe: { findUniqueOrThrow: jest.fn().mockResolvedValue({ nom: 'Grey Concrete' }) },
     // Verrou d'émission par société et par année (ADR 0003).
     verrouNumerotation: { upsert: jest.fn().mockResolvedValue({}) },
+    // Marque du dernier numéro légal attribué (numéro jamais réattribué).
+    sequenceFacture: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn().mockResolvedValue({}) },
   };
-  const tx = { facture, paiement, ...numerotation };
+  const tx = { facture, paiement, devis, projet, ...numerotation };
   const prisma = {
     facture,
     paiement,
+    devis,
     projet,
     ligneDevis,
     blocEtude,
@@ -191,7 +203,9 @@ function mockPrisma() {
     ligneDevis,
     blocEtude,
     ligneFacture,
+    devis,
     verrou: numerotation.verrouNumerotation,
+    sequence: numerotation.sequenceFacture,
   };
 }
 
@@ -246,6 +260,20 @@ describe('FacturationService.creerEcheancier', () => {
         expect.objectContaining({ jalon: 'livraison', montantHt: 3000, tauxTva: 10 }),
       ],
     });
+  });
+
+  it('double envoi : le projet est verrouillé dans la transaction AVANT le contrôle « déjà un échéancier »', async () => {
+    const { prisma, facture, projet } = mockPrisma();
+    const svc = service(prisma);
+    await svc.creerEcheancier('S1', 'P1', { montants: { signature: 1, avant_projet: 1, livraison: 1 } });
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(projet.updateMany).toHaveBeenCalledWith({
+      where: { id: 'P1', societeId: 'S1' },
+      data: { updatedAt: expect.any(Date) },
+    });
+    const verrou = projet.updateMany.mock.invocationCallOrder[0];
+    expect(verrou).toBeLessThan(facture.count.mock.invocationCallOrder[0]);
+    expect(facture.count.mock.invocationCallOrder[0]).toBeLessThan(facture.createMany.mock.invocationCallOrder[0]);
   });
 });
 
@@ -365,6 +393,13 @@ describe('FacturationService.creerAvoir', () => {
     expect(creation.factureOrigineId).toBe('F1');
     expect(creation.montantHt.toNumber()).toBe(-500000);
     expect(creation.libelle).toContain('Avoir sur');
+    // Route du projet : la recherche reste bornée au projet ; le code du
+    // dossier est lu avec la facture (projet, sinon dossier CRM).
+    expect(facture.findFirst).toHaveBeenCalledWith({
+      where: { id: 'F1', societeId: 'S1', projetId: 'P1' },
+      include: { projet: { select: { code: true } }, dossierCrm: { select: { code: true } } },
+    });
+    expect(facture.create.mock.calls[0][0].select).toEqual({ id: true });
   });
 
   it('course concurrente : deux avoirs sur la même facture → le 2ᵉ voit 409', async () => {
@@ -384,6 +419,182 @@ describe('FacturationService.creerAvoir', () => {
     const svc = service(prisma);
     await expect(svc.creerAvoir('S1', 'P1', 'F1', 'U1')).rejects.toThrow(ConflictException);
     expect(facture.create).not.toHaveBeenCalled();
+  });
+});
+
+// Avoir avec ou sans projet (audit du 07/11/2026) : facture directe d'un lead,
+// devis libre converti. `apres` écrit la décision du contrôle interne dans la
+// transaction de l'avoir.
+describe('FacturationService.emettreAvoir', () => {
+  const FACTURE_LEAD = {
+    id: 'F1',
+    statut: 'emise',
+    estAvoir: false,
+    numero: 12,
+    emiseLe: new Date('2026-03-01'),
+    type: 'honoraires',
+    jalon: null,
+    montantHt: dec(500000),
+    tauxTva: dec(18),
+    projetId: null,
+    projet: null,
+    dossierCrmId: 'D1',
+    dossierCrm: { code: 'D_ALM.26' },
+  };
+
+  it('émet l’avoir d’une facture sans projet, cherchée par son id dans la société', async () => {
+    const { prisma, facture } = mockPrisma();
+    facture.findFirst.mockResolvedValue(FACTURE_LEAD);
+    await service(prisma).emettreAvoir('S1', 'F1', 'U1');
+    expect(facture.findFirst.mock.calls[0][0].where).toEqual({ id: 'F1', societeId: 'S1' });
+    const creation = facture.create.mock.calls[0][0].data;
+    expect(creation).toMatchObject({ projetId: null, dossierCrmId: 'D1', estAvoir: true, factureOrigineId: 'F1' });
+    expect(creation.montantHt.toNumber()).toBe(-500000);
+  });
+
+  it('reprend le code du dossier CRM quand la facture n’a pas de projet', async () => {
+    const { prisma, facture } = mockPrisma();
+    facture.findFirst.mockResolvedValue(FACTURE_LEAD);
+    await service(prisma).emettreAvoir('S1', 'F1', 'U1');
+    expect(facture.aggregate).toHaveBeenCalledWith({
+      where: { societeId: 'S1', codeDossier: 'D_ALM.26' },
+      _max: { rangDossier: true },
+    });
+    expect(facture.create.mock.calls[0][0].data.codeDossier).toBe('D_ALM.26');
+  });
+
+  it('préfère le code du projet à celui du dossier CRM', async () => {
+    const { prisma, facture } = mockPrisma();
+    facture.findFirst.mockResolvedValue({ ...FACTURE_LEAD, projetId: 'P1', projet: { code: 'TC_ALM.26' } });
+    await service(prisma).emettreAvoir('S1', 'F1', 'U1');
+    expect(facture.create.mock.calls[0][0].data.codeDossier).toBe('TC_ALM.26');
+  });
+
+  it('sans code de dossier, aucun rang de dossier n’est attribué', async () => {
+    const { prisma, facture } = mockPrisma();
+    facture.findFirst.mockResolvedValue({ ...FACTURE_LEAD, dossierCrmId: null, dossierCrm: null });
+    await service(prisma).emettreAvoir('S1', 'F1', 'U1');
+    expect(facture.create.mock.calls[0][0].data).toMatchObject({ codeDossier: null, rangDossier: null });
+  });
+
+  it('renvoie l’id de l’avoir et le passe au rappel `apres`, dans la transaction', async () => {
+    const { prisma, facture } = mockPrisma();
+    facture.findFirst.mockResolvedValue(FACTURE_LEAD);
+    const apres = jest.fn().mockResolvedValue(undefined);
+    const id = await service(prisma).emettreAvoir('S1', 'F1', 'U1', { apres });
+    expect(id).toBe('NEW');
+    expect(apres).toHaveBeenCalledTimes(1);
+    const [tx, avoirId] = apres.mock.calls[0];
+    expect(avoirId).toBe('NEW');
+    // Le client de transaction, pas le client global.
+    expect(tx).toEqual(expect.objectContaining({ facture, sequenceFacture: expect.any(Object) }));
+    expect(apres.mock.invocationCallOrder[0]).toBeGreaterThan(facture.create.mock.invocationCallOrder[0]);
+  });
+
+  it('fait remonter l’erreur levée par `apres` (la transaction de l’avoir échoue avec elle)', async () => {
+    const { prisma, facture } = mockPrisma();
+    facture.findFirst.mockResolvedValue(FACTURE_LEAD);
+    const apres = jest.fn().mockRejectedValue(new ConflictException('Cette demande a déjà été décidée.'));
+    await expect(service(prisma).emettreAvoir('S1', 'F1', 'U1', { apres })).rejects.toThrow(
+      'Cette demande a déjà été décidée.',
+    );
+  });
+
+  it('exécute `avant` en tête de la transaction, avant l’annulation de la facture et l’avoir', async () => {
+    const { prisma, facture, verrou } = mockPrisma();
+    facture.findFirst.mockResolvedValue(FACTURE_LEAD);
+    const avant = jest.fn().mockResolvedValue(undefined);
+    const apres = jest.fn().mockResolvedValue(undefined);
+    await service(prisma).emettreAvoir('S1', 'F1', 'U1', { avant, apres });
+    expect(avant).toHaveBeenCalledTimes(1);
+    expect(avant.mock.calls[0][0]).toEqual(expect.objectContaining({ facture }));
+    // Sous le verrou de numérotation, avant l'annulation et la création.
+    expect(verrou.upsert.mock.invocationCallOrder[0]).toBeLessThan(avant.mock.invocationCallOrder[0]);
+    expect(avant.mock.invocationCallOrder[0]).toBeLessThan(facture.updateMany.mock.invocationCallOrder[0]);
+    expect(avant.mock.invocationCallOrder[0]).toBeLessThan(facture.create.mock.invocationCallOrder[0]);
+    expect(apres.mock.invocationCallOrder[0]).toBeGreaterThan(facture.create.mock.invocationCallOrder[0]);
+  });
+
+  it('si `avant` lève, la facture n’est pas annulée et aucun avoir n’est créé', async () => {
+    const { prisma, facture } = mockPrisma();
+    facture.findFirst.mockResolvedValue(FACTURE_LEAD);
+    const avant = jest.fn().mockRejectedValue(new ConflictException('Cette demande a déjà été décidée.'));
+    const apres = jest.fn();
+    await expect(service(prisma).emettreAvoir('S1', 'F1', 'U1', { avant, apres })).rejects.toThrow(
+      'Cette demande a déjà été décidée.',
+    );
+    expect(facture.updateMany).not.toHaveBeenCalled();
+    expect(facture.create).not.toHaveBeenCalled();
+    expect(apres).not.toHaveBeenCalled();
+  });
+
+  it('n’appelle pas `apres` si la facture a déjà été annulée entre-temps', async () => {
+    const { prisma, facture } = mockPrisma();
+    facture.findFirst.mockResolvedValue(FACTURE_LEAD);
+    facture.updateMany.mockResolvedValue({ count: 0 });
+    const apres = jest.fn();
+    await expect(service(prisma).emettreAvoir('S1', 'F1', 'U1', { apres })).rejects.toThrow(ConflictException);
+    expect(apres).not.toHaveBeenCalled();
+    expect(facture.create).not.toHaveBeenCalled();
+  });
+
+  it('refuse une facture d’une autre société ou inconnue → 404', async () => {
+    const { prisma, facture } = mockPrisma();
+    facture.findFirst.mockResolvedValue(null);
+    await expect(service(prisma).emettreAvoir('S2', 'F1', 'U1')).rejects.toThrow(NotFoundException);
+  });
+});
+
+// Numéro légal jamais réattribué (audit du 07/11/2026) : chaque émission
+// mémorise, sous le verrou, le numéro qu'elle vient d'attribuer.
+describe('FacturationService · mémoire du dernier numéro légal', () => {
+  it('l’émission mémorise le numéro légal attribué, après le verrou', async () => {
+    const { prisma, facture, verrou, sequence } = mockPrisma();
+    facture.findFirst.mockResolvedValue({ id: 'F1', statut: 'brouillon', montantHt: dec(1000) });
+    facture.aggregate.mockImplementation(({ _max }: { _max: Record<string, boolean> }) =>
+      Promise.resolve(_max.refSequence ? { _max: { refSequence: 41 } } : { _max: { numero: 7 } }),
+    );
+    await service(prisma).emettre('S1', 'P1', 'F1', 'U1');
+    const annee = new Date().getUTCFullYear();
+    expect(sequence.upsert).toHaveBeenCalledWith({
+      where: { societeId_refPrefixe_refAnnee: { societeId: 'S1', refPrefixe: 'GC', refAnnee: annee } },
+      create: { societeId: 'S1', refPrefixe: 'GC', refAnnee: annee, derniereSequence: 42 },
+      update: { derniereSequence: 42 },
+    });
+    expect(verrou.upsert.mock.invocationCallOrder[0]).toBeLessThan(sequence.upsert.mock.invocationCallOrder[0]);
+  });
+
+  it('un numéro dont la facture a été supprimée n’est pas réattribué : la marque prime sur les factures restantes', async () => {
+    const { prisma, facture, sequence } = mockPrisma();
+    facture.findFirst.mockResolvedValue({ id: 'F1', statut: 'brouillon', montantHt: dec(1000) });
+    // Plus grande facture restante : 41 ; dernier numéro attribué : 45 (supprimé depuis).
+    facture.aggregate.mockImplementation(({ _max }: { _max: Record<string, boolean> }) =>
+      Promise.resolve(_max.refSequence ? { _max: { refSequence: 41 } } : { _max: { numero: 7 } }),
+    );
+    sequence.findUnique.mockResolvedValue({ derniereSequence: 45 });
+    await service(prisma).emettre('S1', 'P1', 'F1', 'U1');
+    expect(facture.updateMany.mock.calls[0][0].data).toMatchObject({ refSequence: 46 });
+    expect(sequence.upsert.mock.calls[0][0].update).toEqual({ derniereSequence: 46 });
+  });
+
+  it('l’avoir mémorise aussi son numéro légal', async () => {
+    const { prisma, facture, sequence } = mockPrisma();
+    facture.findFirst.mockResolvedValue({
+      id: 'F1',
+      statut: 'emise',
+      estAvoir: false,
+      numero: 12,
+      emiseLe: new Date(),
+      type: 'honoraires',
+      jalon: null,
+      montantHt: dec(500000),
+      tauxTva: dec(18),
+      projetId: 'P1',
+      projet: { code: 'TC_ALM.26' },
+    });
+    await service(prisma).creerAvoir('S1', 'P1', 'F1', 'U1');
+    expect(sequence.upsert).toHaveBeenCalledTimes(1);
+    expect(sequence.upsert.mock.calls[0][0].create).toMatchObject({ derniereSequence: 1 });
   });
 });
 
@@ -440,6 +651,83 @@ describe('FacturationService.ajouterPaiement', () => {
         reference: 'CHQ-1',
         creeParId: 'U1',
       }),
+    });
+  });
+
+  // Trop-perçu refusé (décision du 07/11/2026) : le paiement est plafonné au
+  // reste à payer, relu sous verrou dans la transaction.
+  describe('plafonné au reste à payer', () => {
+    // Facture de 100 000 HT à 18 % : 118 000 TTC.
+    const relue = (dejaPaye: number[]) => ({
+      montantHt: dec(100_000),
+      tauxTva: dec(18),
+      paiements: dejaPaye.map((m) => ({ montant: dec(m) })),
+    });
+
+    it('refuse un paiement qui dépasse le reste à payer, en citant le reste → 409', async () => {
+      const { prisma, facture, paiement } = mockPrisma();
+      facture.findFirst.mockResolvedValue({ id: 'F1', statut: 'emise', estAvoir: false });
+      facture.findUniqueOrThrow.mockResolvedValue(relue([50_000])); // reste 68 000
+      const essai = service(prisma).ajouterPaiement('S1', 'P1', 'F1', { ...PAIEMENT, montant: 68_001 }, 'U1');
+      await expect(essai).rejects.toThrow(ConflictException);
+      await expect(essai).rejects.toThrow(/dépasse le reste à payer \(68\s000/);
+      expect(paiement.create).not.toHaveBeenCalled();
+    });
+
+    it('refuse tout paiement sur une facture déjà entièrement payée → 409', async () => {
+      const { prisma, facture, paiement } = mockPrisma();
+      facture.findFirst.mockResolvedValue({ id: 'F1', statut: 'emise', estAvoir: false });
+      facture.findUniqueOrThrow.mockResolvedValue(relue([100_000, 18_000]));
+      await expect(
+        service(prisma).ajouterPaiement('S1', 'P1', 'F1', { ...PAIEMENT, montant: 1 }, 'U1'),
+      ).rejects.toThrow('Cette facture est déjà entièrement payée.');
+      expect(paiement.create).not.toHaveBeenCalled();
+    });
+
+    it('accepte un paiement égal au reste à payer', async () => {
+      const { prisma, facture, paiement } = mockPrisma();
+      facture.findFirst.mockResolvedValue({ id: 'F1', statut: 'emise', estAvoir: false });
+      facture.findUniqueOrThrow.mockResolvedValue(relue([50_000]));
+      await service(prisma).ajouterPaiement('S1', 'P1', 'F1', { ...PAIEMENT, montant: 68_000 }, 'U1');
+      expect(paiement.create).toHaveBeenCalledWith({ data: expect.objectContaining({ montant: 68_000 }) });
+    });
+
+    it('refuse le paiement si la facture n’est plus émise au moment du verrou → 409', async () => {
+      const { prisma, facture, paiement } = mockPrisma();
+      facture.findFirst.mockResolvedValue({ id: 'F1', statut: 'emise', estAvoir: false });
+      facture.updateMany.mockResolvedValue({ count: 0 }); // annulée par un avoir entre-temps
+      await expect(service(prisma).ajouterPaiement('S1', 'P1', 'F1', PAIEMENT, 'U1')).rejects.toThrow(
+        'Seule une facture émise reçoit des paiements.',
+      );
+      expect(facture.findUniqueOrThrow).not.toHaveBeenCalled();
+      expect(paiement.create).not.toHaveBeenCalled();
+    });
+
+    it('verrouille la facture (mise à jour conditionnée sur « émise ») avant de relire le reste', async () => {
+      const { prisma, facture } = mockPrisma();
+      facture.findFirst.mockResolvedValue({ id: 'F1', statut: 'emise', estAvoir: false });
+      await service(prisma).ajouterPaiement('S1', 'P1', 'F1', PAIEMENT, 'U1');
+      expect(facture.updateMany).toHaveBeenCalledWith({
+        where: { id: 'F1', statut: 'emise' },
+        data: { statut: 'emise' },
+      });
+      expect(facture.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
+        facture.findUniqueOrThrow.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('applique le même plafond à une facture sans projet (route Finances)', async () => {
+      const { prisma, facture, paiement } = mockPrisma();
+      facture.findFirst.mockResolvedValue({ id: 'F1', projetId: null, statut: 'emise', estAvoir: false });
+      facture.findUniqueOrThrow.mockResolvedValue(relue([50_000]));
+      const svc = service(prisma);
+      jest.spyOn(svc, 'factureCentrale').mockResolvedValue({} as never);
+      await expect(svc.ajouterPaiementParId('S1', 'F1', { ...PAIEMENT, montant: 70_000 }, 'U1')).rejects.toThrow(
+        /dépasse le reste à payer/,
+      );
+      expect(paiement.create).not.toHaveBeenCalled();
+      await svc.ajouterPaiementParId('S1', 'F1', { ...PAIEMENT, montant: 68_000 }, 'U1');
+      expect(paiement.create).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -739,6 +1027,26 @@ describe('FacturationService — refacturation des études', () => {
     await expect(service(m.prisma).refacturerEtudes('S1', 'P1', ['B1'])).resolves.toBeDefined();
   });
 
+  it('modification d’un brouillon : conditionnée sur « brouillon »', async () => {
+    const m = mockPrisma();
+    m.facture.findFirst.mockResolvedValue({ id: 'F1', projetId: 'P1', statut: 'brouillon' });
+    await service(m.prisma).patch('S1', 'P1', 'F1', { montantHt: 250_000, libelle: '  Acompte ' });
+    expect(m.facture.updateMany).toHaveBeenCalledWith({
+      where: { id: 'F1', statut: 'brouillon' },
+      data: { montantHt: 250_000, libelle: 'Acompte' },
+    });
+    expect(m.facture.update).not.toHaveBeenCalled();
+  });
+
+  it('modification d’un brouillon émis entre-temps → 409', async () => {
+    const m = mockPrisma();
+    m.facture.findFirst.mockResolvedValue({ id: 'F1', projetId: 'P1', statut: 'brouillon' });
+    m.facture.updateMany.mockResolvedValue({ count: 0 });
+    await expect(service(m.prisma).patch('S1', 'P1', 'F1', { montantHt: 1 })).rejects.toThrow(
+      'Facture émise — non modifiable. Créez un avoir pour la corriger.',
+    );
+  });
+
   it('montant d’une facture à lignes non modifiable à la main', async () => {
     const m = mockPrisma();
     m.facture.findFirst.mockResolvedValue({ id: 'F1', projetId: 'P1', statut: 'brouillon' });
@@ -939,5 +1247,90 @@ describe('FacturationService — études de l’étape 05 (facture du bureau dan
     await expect(service(prisma).saisirFactureBureau('S1', 'P1', 'CX', { bureau: 'X', montantHt: 1 })).rejects.toThrow(
       NotFoundException,
     );
+  });
+});
+
+// Conversion d'un devis accepté (décision du 07/11/2026) : la facture naît
+// brouillon, sans numéro ; le devis passe à « transformé » dans la même
+// transaction, une seule fois.
+describe('FacturationService.creerDepuisDevis', () => {
+  const DONNEES = {
+    projetId: null,
+    type: 'honoraires' as const,
+    libelle: 'D2026-0003 converti — 1 ligne',
+    montantHt: 100_000,
+    tauxTva: 18,
+    devisOrigineId: 'DV1',
+  };
+
+  it('crée une facture brouillon, sans numéro, liée au devis', async () => {
+    const { prisma, facture, devis, verrou } = mockPrisma();
+    const id = await service(prisma).creerDepuisDevis('S1', DONNEES);
+    expect(id).toBe('NEW');
+    expect(devis.updateMany).toHaveBeenCalledWith({
+      where: { id: 'DV1', societeId: 'S1', statut: 'accepte' },
+      data: { statut: 'transforme' },
+    });
+    const data = facture.create.mock.calls[0][0].data;
+    expect(data).toMatchObject({ statut: 'brouillon', montantHt: 100_000, tauxTva: 18, devisOrigineId: 'DV1' });
+    for (const champ of ['numero', 'reference', 'refSequence', 'emiseLe', 'emiseParId']) {
+      expect(data).not.toHaveProperty(champ);
+    }
+    // Aucun numéro consommé : pas de passage par la numérotation.
+    expect(verrou.upsert).not.toHaveBeenCalled();
+  });
+
+  it('refuse une seconde conversion du même devis (déjà transformé) → 409, aucune facture créée', async () => {
+    const { prisma, facture, devis } = mockPrisma();
+    devis.updateMany.mockResolvedValue({ count: 0 });
+    await expect(service(prisma).creerDepuisDevis('S1', DONNEES)).rejects.toThrow(
+      'Ce devis a déjà été converti en facture.',
+    );
+    expect(facture.create).not.toHaveBeenCalled();
+  });
+
+  it('passe le devis à « transformé » avant de créer la facture', async () => {
+    const { prisma, facture, devis } = mockPrisma();
+    await service(prisma).creerDepuisDevis('S1', DONNEES);
+    expect(devis.updateMany.mock.invocationCallOrder[0]).toBeLessThan(facture.create.mock.invocationCallOrder[0]);
+  });
+});
+
+describe('FacturationService · suppression d’un brouillon', () => {
+  it('le brouillon né d’une conversion rend son devis « accepté » (route Finances, sans projet)', async () => {
+    const { prisma, facture, devis } = mockPrisma();
+    facture.findFirst.mockResolvedValue({ id: 'F1', projetId: null, statut: 'brouillon', devisOrigineId: 'DV1' });
+    await expect(service(prisma).supprimerParId('S1', 'F1')).resolves.toEqual({ ok: true });
+    expect(facture.deleteMany).toHaveBeenCalledWith({ where: { id: 'F1', statut: 'brouillon' } });
+    expect(devis.updateMany).toHaveBeenCalledWith({
+      where: { id: 'DV1', statut: 'transforme' },
+      data: { statut: 'accepte' },
+    });
+  });
+
+  it('le brouillon converti d’un projet rend aussi son devis « accepté » (route du projet)', async () => {
+    const { prisma, facture, devis } = mockPrisma();
+    facture.findFirst.mockResolvedValue({ id: 'F1', projetId: 'P1', statut: 'brouillon', devisOrigineId: 'DV1' });
+    await service(prisma).supprimer('S1', 'P1', 'F1');
+    expect(devis.updateMany).toHaveBeenCalledWith({
+      where: { id: 'DV1', statut: 'transforme' },
+      data: { statut: 'accepte' },
+    });
+  });
+
+  it('un brouillon sans devis d’origine ne touche à aucun devis', async () => {
+    const { prisma, facture, devis } = mockPrisma();
+    facture.findFirst.mockResolvedValue({ id: 'F1', projetId: null, statut: 'brouillon', devisOrigineId: null });
+    await service(prisma).supprimerParId('S1', 'F1');
+    expect(facture.deleteMany).toHaveBeenCalled();
+    expect(devis.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('un brouillon émis entre-temps n’est pas supprimé et son devis reste transformé → 409', async () => {
+    const { prisma, facture, devis } = mockPrisma();
+    facture.findFirst.mockResolvedValue({ id: 'F1', projetId: null, statut: 'brouillon', devisOrigineId: 'DV1' });
+    facture.deleteMany.mockResolvedValue({ count: 0 });
+    await expect(service(prisma).supprimerParId('S1', 'F1')).rejects.toThrow(ConflictException);
+    expect(devis.updateMany).not.toHaveBeenCalled();
   });
 });

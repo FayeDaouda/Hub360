@@ -45,12 +45,14 @@ export function statutDevis(d: Devis): Etiquette {
 // --- Factures ------------------------------------------------------------------
 export type FiltreFacture = 'tout' | 'non_payees' | 'en_retard' | 'encaissees';
 
-export const aValiderCfo = (f: FactureCentrale) => f.statut === 'brouillon' && !!f.dossierCrm;
+// Brouillon à valider par le CFO : facture directe d'un lead, ou facture née
+// de la conversion d'un devis (brouillon depuis le 07/11/2026).
+export const aValiderCfo = (f: FactureCentrale) => f.statut === 'brouillon' && (!!f.dossierCrm || !!f.devisOrigineId);
 
-// Liste Factures (maquette) : les documents émis et les factures directes à
-// valider. Une tranche d'échéancier pas encore émise n'est pas une facture :
-// elle se prépare et s'émet depuis la facturation du projet.
-export const dansListeFactures = (f: FactureCentrale) => f.statut !== 'brouillon' || !!f.dossierCrm;
+// Liste Factures (maquette) : les documents émis et les brouillons à valider.
+// Une tranche d'échéancier pas encore émise n'est pas une facture : elle se
+// prépare et s'émet depuis la facturation du projet.
+export const dansListeFactures = (f: FactureCentrale) => f.statut !== 'brouillon' || aValiderCfo(f);
 
 export function statutFacture(f: FactureCentrale): Etiquette {
   if (f.estAvoir) return { libelle: 'Avoir', ton: 'neutre' };

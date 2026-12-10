@@ -2,10 +2,10 @@ import './config/charger';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { ValidationPipe } from '@nestjs/common';
-import { json, urlencoded } from 'express';
 import helmet from 'helmet';
 import { SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
+import { appliquerLimitesCorps } from './commun/limites-corps';
 import { PREFIXE_API, documentOpenApi } from './documentation';
 import { ErrorReporter } from './monitoring/error-reporter.service';
 import { TrackingLogger } from './monitoring/tracking-logger';
@@ -33,10 +33,9 @@ async function bootstrap() {
   // HSTS en HTTPS, CSP…). API JSON pure : les défauts conviennent.
   app.use(helmet());
 
-  // Les images sont envoyées en data URI (transition avant le stockage objet) —
-  // le plafond Express par défaut (100 kb) ne suffit pas. Cf. artifact §08.
-  app.use(json({ limit: '30mb' }));
-  app.use(urlencoded({ extended: true, limit: '30mb' }));
+  // Taille des corps : 30 Mo par défaut (fichiers en data URI), moins sur les
+  // routes publiques et de connexion sans fichier (commun/limites-corps.ts).
+  appliquerLimitesCorps(app, PREFIXE_API);
 
   // CORS : liste blanche explicite (jamais « toutes origines » avec credentials).
   // CORS_ORIGINS (séparées par des virgules) sinon FRONT_URL sinon localhost.

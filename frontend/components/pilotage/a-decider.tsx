@@ -30,6 +30,8 @@ import type { ToDecide, TsRequestToDecide } from '@/features/projects/types';
 import { DecisionTs } from './decision-ts';
 import type { DemandeAbsence, Projet, VuePilotage } from '@/lib/types';
 import { Pill } from '@/components/ui/pill';
+import { ErrorState, Skeleton } from '@/components/ui/feedback';
+import { useSourcesFacultatives } from '@/lib/use-sources-facultatives';
 
 type Ton = 'risque' | 'attention' | 'info' | 'neutre';
 type Element = {
@@ -90,29 +92,41 @@ export function ADecider({
   const [tout, setTout] = useState(false);
   const [maintenant] = useState(() => Date.now());
 
-  // Chaque source est facultative : sans le droit, la ligne n'apparaît pas.
+  // Chaque source est facultative : sans le droit, la ligne n'apparaît pas ;
+  // une panne, elle, est annoncée (jamais « tout est à jour » à tort).
+  const { enPanne, essai, siEchec, suivre, reessayer, chargement } = useSourcesFacultatives();
   useEffect(() => {
-    getToDecide(slug)
-      .then(setProjets)
-      .catch(() => setProjets(VIDE));
-  }, [slug, version]);
+    void suivre(
+      getToDecide(slug)
+        .then(setProjets)
+        .catch(siEchec(() => setProjets(VIDE))),
+    );
+  }, [slug, version, essai, siEchec, suivre]);
   useEffect(() => {
-    getReportingsRecus(slug)
-      .then(setRecus)
-      .catch(() => setRecus([]));
-    getAbsencesAValider(slug)
-      .then(setAbsences)
-      .catch(() => setAbsences([]));
+    void suivre(
+      getReportingsRecus(slug)
+        .then(setRecus)
+        .catch(siEchec(() => setRecus([]))),
+    );
+    void suivre(
+      getAbsencesAValider(slug)
+        .then(setAbsences)
+        .catch(siEchec(() => setAbsences([]))),
+    );
     if (dirGc) {
-      getProjets(slug)
-        .then((l) => setDossiers(l.filter((d) => !d.archive)))
-        .catch(() => setDossiers([]));
+      void suivre(
+        getProjets(slug)
+          .then((l) => setDossiers(l.filter((d) => !d.archive)))
+          .catch(siEchec(() => setDossiers([]))),
+      );
       // Salariés sans cellule : le Dir. GC, qui organise les cellules, les affecte.
-      getTeamsView(slug)
-        .then((v) => setArrivants(v.salariesAAffecter))
-        .catch(() => setArrivants([]));
+      void suivre(
+        getTeamsView(slug)
+          .then((v) => setArrivants(v.salariesAAffecter))
+          .catch(siEchec(() => setArrivants([]))),
+      );
     }
-  }, [slug, dirGc]);
+  }, [slug, dirGc, essai, siEchec, suivre]);
 
   const aujourdhui = toIsoDay(new Date(maintenant));
   const joursAvant = (jour: string) => daysBetween(aujourdhui, jour);
@@ -335,12 +349,24 @@ export function ADecider({
         </h2>
         {urgents > 0 && <Pill tone="risque">{urgents} en retard</Pill>}
       </div>
+      {enPanne && (
+        <ErrorState onRetry={reessayer}>
+          Une partie des éléments à décider n’a pas pu être chargée : la liste peut être incomplète.
+        </ErrorState>
+      )}
       {elements.length === 0 ? (
-        <p className="dmd-note">
-          {dirGc
-            ? 'Rien en attente : remises, prolongations, dossiers, absences, offres et reporting sont à jour.'
-            : 'Rien en attente : travail du Dir. GC, prolongations, TS, absences et reporting sont à jour.'}
-        </p>
+        // Tant qu'une source charge, rien ne permet d'affirmer que rien n'attend.
+        chargement ? (
+          <Skeleton size="sm" />
+        ) : (
+          !enPanne && (
+            <p className="dmd-note">
+              {dirGc
+                ? 'Rien en attente : remises, prolongations, dossiers, absences, offres et reporting sont à jour.'
+                : 'Rien en attente : travail du Dir. GC, prolongations, TS, absences et reporting sont à jour.'}
+            </p>
+          )
+        )
       ) : (
         <ul className="at-rh-liste">
           {visibles.map((e) => (
