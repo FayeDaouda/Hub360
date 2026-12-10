@@ -95,25 +95,32 @@ export class FacturationService {
     if (projet.nature !== 'mandat_client') {
       throw new UnprocessableEntityException("L'échéancier par jalon ne concerne que les mandats client.");
     }
-    const dejaUnEcheancier = await this.prisma.facture.count({
-      where: { projetId, jalon: { not: null } },
-    });
-    if (dejaUnEcheancier > 0) {
-      throw new ConflictException('Un échéancier existe déjà pour ce projet.');
-    }
-
     const tauxTva = dto.tauxTva ?? TAUX_TVA_DEFAUT;
-    await this.prisma.facture.createMany({
-      data: JALONS_FACTURE.map((j) => ({
-        societeId,
-        projetId,
-        type: typeFactureDepuisNature(projet.nature), // = honoraires (mandat client)
-        jalon: j.cle,
-        montantHt: dto.montants[j.cle],
-        tauxTva,
-        echeanceLe: dto.echeances?.[j.cle] ?? null,
-        libelle: j.libelle,
-      })),
+    // Projet verrouillé en tête de transaction (mise à jour neutre) : deux
+    // envois simultanés passent l'un après l'autre, le second voit
+    // l'échéancier du premier et est refusé (diagnostic du 10/12/2026). Pas de
+    // contrainte unique (projet, jalon) : un avoir porte aussi le jalon de la
+    // facture qu'il corrige.
+    await this.prisma.$transaction(async (tx) => {
+      await tx.projet.updateMany({ where: { id: projetId, societeId }, data: { nature: projet.nature } });
+      const dejaUnEcheancier = await tx.facture.count({
+        where: { projetId, jalon: { not: null } },
+      });
+      if (dejaUnEcheancier > 0) {
+        throw new ConflictException('Un échéancier existe déjà pour ce projet.');
+      }
+      await tx.facture.createMany({
+        data: JALONS_FACTURE.map((j) => ({
+          societeId,
+          projetId,
+          type: typeFactureDepuisNature(projet.nature), // = honoraires (mandat client)
+          jalon: j.cle,
+          montantHt: dto.montants[j.cle],
+          tauxTva,
+          echeanceLe: dto.echeances?.[j.cle] ?? null,
+          libelle: j.libelle,
+        })),
+      });
     });
     return this.formater(projetId);
   }

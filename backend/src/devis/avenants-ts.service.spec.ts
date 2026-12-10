@@ -70,7 +70,10 @@ function svc(
     creer: jest.fn().mockResolvedValue({ id: 'DV-NEUF' }),
     patch: jest.fn().mockResolvedValue({ id: 'DV-EN-COURS' }),
   };
-  const tsElements = { add: jest.fn().mockResolvedValue({ id: 'T9', libelle: 'TS1 · Pièce intérieure · Bureau' }) };
+  const tsElements = {
+    add: jest.fn().mockResolvedValue({ id: 'T9', libelle: 'TS1 · Pièce intérieure · Bureau' }),
+    cancel: jest.fn().mockResolvedValue(undefined),
+  };
   const notifications = { envoyer: jest.fn(), titulairesRole: jest.fn().mockResolvedValue(['CFO1']) };
   const s = new AvenantsTsService(
     prisma,
@@ -194,5 +197,46 @@ describe('AvenantsTsService · TS au-delà du seuil', () => {
       expect.objectContaining({ type: 'ts_decide', destinataireIds: ['DPLG1'] }),
     );
     await expect(svc({ demande }).s.deciderDemande('S1', cto, 'P1', 'DTS1', false)).rejects.toThrow('motif');
+  });
+});
+
+// Avenant qui échoue après l'ajout de la tâche (diagnostic du 10/12/2026) : la
+// tâche est retirée, rien n'est relié, et la demande du CTO reste à trancher.
+describe('AvenantsTsService · avenant en échec', () => {
+  it('ajout direct : la tâche TS créée est retirée, l’erreur remonte, rien n’est relié ni notifié', async () => {
+    const { s, devis, tsElements, majTache, notifications } = svc();
+    devis.creer.mockRejectedValue(new Error('écriture du devis impossible'));
+    await expect(s.ajouterTs('S1', acteur, 'P1', mineure)).rejects.toThrow('écriture du devis impossible');
+    expect(tsElements.cancel).toHaveBeenCalledWith('P1', 'T9');
+    expect(majTache).not.toHaveBeenCalled();
+    expect(notifications.envoyer).not.toHaveBeenCalled();
+  });
+
+  it('avenant en cours qui échoue aussi : même retrait', async () => {
+    const { s, devis, tsElements } = svc({ enCours: { id: 'DV-EN-COURS', lignes: [] } });
+    devis.patch.mockRejectedValue(new Error('brouillon déjà envoyé'));
+    await expect(s.ajouterTs('S1', acteur, 'P1', mineure)).rejects.toThrow('brouillon déjà envoyé');
+    expect(tsElements.cancel).toHaveBeenCalledWith('P1', 'T9');
+  });
+
+  it('décision du CTO : tâche retirée ET demande remise « à valider », redécidable sans doublon', async () => {
+    const demande = {
+      id: 'DTS1',
+      projetId: 'P1',
+      carteId: 'C1',
+      element: 'Bureau',
+      reprise: 'mineure',
+      demandeParId: 'DPLG1',
+      projet: { code: 'GC-01' },
+    };
+    const cto = { userId: 'CTO1', role: 'CTO (transverse)', permissions: CTO_P };
+    const { s, devis, tsElements, prisma } = svc({ demande });
+    devis.creer.mockRejectedValue(new Error('écriture du devis impossible'));
+    await expect(s.deciderDemande('S1', cto, 'P1', 'DTS1', true)).rejects.toThrow('écriture du devis impossible');
+    expect(tsElements.cancel).toHaveBeenCalledWith('P1', 'T9');
+    expect(prisma.demandeTs.update).toHaveBeenCalledWith({
+      where: { id: 'DTS1' },
+      data: { statut: 'a_valider', decideParId: null, decideLe: null },
+    });
   });
 });

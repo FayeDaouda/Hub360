@@ -149,6 +149,8 @@ function mockPrisma() {
   const projet = {
     findFirst: jest.fn().mockResolvedValue(PROJET_MANDAT),
     findUniqueOrThrow: jest.fn().mockResolvedValue({ phase: 'avant_projet' }),
+    // Verrou de l'échéancier (mise à jour neutre en tête de transaction).
+    updateMany: jest.fn().mockResolvedValue({ count: 1 }),
   };
   // Lignes SU / EX d'offre (facturation mensuelle, étape H2) : aucune par défaut.
   const ligneDevis = { findMany: jest.fn().mockResolvedValue([]) };
@@ -173,7 +175,7 @@ function mockPrisma() {
     // Marque du dernier numéro légal attribué (numéro jamais réattribué).
     sequenceFacture: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn().mockResolvedValue({}) },
   };
-  const tx = { facture, paiement, devis, ...numerotation };
+  const tx = { facture, paiement, devis, projet, ...numerotation };
   const prisma = {
     facture,
     paiement,
@@ -258,6 +260,20 @@ describe('FacturationService.creerEcheancier', () => {
         expect.objectContaining({ jalon: 'livraison', montantHt: 3000, tauxTva: 10 }),
       ],
     });
+  });
+
+  it('double envoi : le projet est verrouillé dans la transaction AVANT le contrôle « déjà un échéancier »', async () => {
+    const { prisma, facture, projet } = mockPrisma();
+    const svc = service(prisma);
+    await svc.creerEcheancier('S1', 'P1', { montants: { signature: 1, avant_projet: 1, livraison: 1 } });
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(projet.updateMany).toHaveBeenCalledWith({
+      where: { id: 'P1', societeId: 'S1' },
+      data: { nature: 'mandat_client' },
+    });
+    const verrou = projet.updateMany.mock.invocationCallOrder[0];
+    expect(verrou).toBeLessThan(facture.count.mock.invocationCallOrder[0]);
+    expect(facture.count.mock.invocationCallOrder[0]).toBeLessThan(facture.createMany.mock.invocationCallOrder[0]);
   });
 });
 
