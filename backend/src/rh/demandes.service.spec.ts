@@ -238,3 +238,145 @@ describe('DemandesService.validationRh', () => {
     );
   });
 });
+
+// Listes de demandes d'absence (diagnostic du 10/12/2026) : le justificatif
+// (data URI de plusieurs Mo) n'est plus lu par les trois listes ; l'écran
+// n'en reçoit que l'existence (« aJustificatif »), lue par une requête qui ne
+// renvoie que les identifiants des demandes qui ont un fichier.
+describe('DemandesService · listes d’absences sans le justificatif', () => {
+  const AVEC_PIECE = {
+    ...DEMANDE,
+    id: 'D1',
+    justificatifNom: 'certificat.pdf',
+    fichier: true,
+    createdAt: new Date('2026-10-01T08:00:00Z'),
+  };
+  const SANS_PIECE = {
+    ...DEMANDE,
+    id: 'D2',
+    justificatifNom: null,
+    fichier: false,
+    createdAt: new Date('2026-10-02T08:00:00Z'),
+  };
+  // Fichier déposé avec un nom vide (le DTO l'accepte) : il existe quand même.
+  const PIECE_SANS_NOM = {
+    ...DEMANDE,
+    id: 'D3',
+    justificatifNom: '',
+    fichier: true,
+    createdAt: new Date('2026-10-03T08:00:00Z'),
+  };
+  const SALARIE = { prenom: 'Awa', nom: 'Diop', poste: 'Architecte', matricule: 'GH-0001', id: 'DOS1' };
+
+  // Prisma simulé qui, comme une base qui ignorerait la sélection, renvoie
+  // aussi le fichier : la réponse ne doit pourtant jamais l'exposer.
+  // Second appel (existence des fichiers) : seulement les identifiants.
+  function monter(lignes: { id: string; fichier: boolean }[]) {
+    const findMany = jest.fn((args: { where?: { justificatifCle?: unknown } }) =>
+      Promise.resolve(
+        args.where?.justificatifCle
+          ? lignes.filter((l) => l.fichier).map((l) => ({ id: l.id }))
+          : lignes.map(({ fichier: _f, ...l }) => ({
+              ...l,
+              justificatifCle: 'data:application/pdf;base64,AAAA',
+              dossier: { ...SALARIE, utilisateurId: 'UA', collaborateur: null },
+            })),
+      ),
+    );
+    const prisma = {
+      delegationCeo: { findFirst: jest.fn().mockResolvedValue(null) },
+      demandeAbsence: { findMany },
+      demandeRemboursement: { findMany: jest.fn().mockResolvedValue([]) },
+      demandeAttestation: { findMany: jest.fn().mockResolvedValue([]) },
+      collaborateur: { findFirst: jest.fn().mockResolvedValue({ id: 'CHEF' }) },
+      dossierPersonnel: {
+        findFirst: jest
+          .fn()
+          .mockResolvedValue({ id: 'DOS1', societeId: 'S', dateEntree: '2024-01-01', collaborateur: null }),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+    } as unknown as PrismaService;
+    const s = new DemandesService(
+      prisma,
+      { regle: jest.fn().mockResolvedValue(0) } as unknown as ReglagesService,
+      NOTIFS,
+    );
+    return { s, findMany };
+  }
+
+  // L'argument « select » passé à demandeAbsence.findMany.
+  const selection = (findMany: jest.Mock) => findMany.mock.calls[0][0].select as Record<string, unknown>;
+  const sansFichier = (l: object[]) => l.every((d) => !('justificatifCle' in d));
+
+  it('mes demandes : Prisma ne lit pas le justificatif, toutes les autres colonnes oui', async () => {
+    const { s, findMany } = monter([AVEC_PIECE, SANS_PIECE]);
+    await s.mesDemandes(CHEF);
+    const select = selection(findMany);
+    expect(select).not.toHaveProperty('justificatifCle');
+    expect(findMany.mock.calls[0][0]).not.toHaveProperty('include');
+    // Ce que l'écran affiche reste lu (dont le nom du justificatif).
+    for (const champ of ['id', 'type', 'dateDebut', 'dateFin', 'jours', 'statut', 'justificatifNom', 'createdAt']) {
+      expect(select[champ]).toBe(true);
+    }
+  });
+
+  it('mes demandes : « aJustificatif » suit la présence du fichier (même au nom vide), jamais le fichier exposé', async () => {
+    const { s, findMany } = monter([AVEC_PIECE, SANS_PIECE, PIECE_SANS_NOM]);
+    const r = await s.mesDemandes(CHEF);
+    expect(r.absences.map((d) => [d.id, d.aJustificatif])).toEqual([
+      ['D1', true],
+      ['D2', false],
+      ['D3', true],
+    ]);
+    expect(sansFichier(r.absences)).toBe(true);
+    // L'existence est lue sans le fichier : identifiants seulement.
+    expect(findMany).toHaveBeenCalledWith({
+      where: { id: { in: ['D1', 'D2', 'D3'] }, justificatifCle: { not: null } },
+      select: { id: true },
+    });
+  });
+
+  it('file à décider (N+1) : sélection sans justificatif, demandeur joint, « aJustificatif » renvoyé', async () => {
+    const { s, findMany } = monter([AVEC_PIECE, SANS_PIECE]);
+    const r = await s.aValider(CHEF);
+    const select = selection(findMany);
+    expect(select).not.toHaveProperty('justificatifCle');
+    expect(select.justificatifNom).toBe(true);
+    expect(select.dossier).toEqual({
+      select: expect.objectContaining({ prenom: true, nom: true, poste: true }),
+    });
+    expect(r.map((d) => [d.id, d.aJustificatif])).toEqual([
+      ['D1', true],
+      ['D2', false],
+    ]);
+    expect(sansFichier(r)).toBe(true);
+    expect(r[0].salarie).toEqual({ prenom: 'Awa', nom: 'Diop', poste: 'Architecte' });
+  });
+
+  it('file à décider, historique « Toutes » : même sélection sans justificatif', async () => {
+    const { s, findMany } = monter([AVEC_PIECE]);
+    const r = await s.aValider(CHEF, true);
+    expect(selection(findMany)).not.toHaveProperty('justificatifCle');
+    expect(sansFichier(r)).toBe(true);
+  });
+
+  it('liste RH : sélection sans justificatif, « aJustificatif » renvoyé, fichier jamais exposé', async () => {
+    const { s, findMany } = monter([AVEC_PIECE, SANS_PIECE]);
+    const r = await s.listeRh();
+    const select = selection(findMany);
+    expect(select).not.toHaveProperty('justificatifCle');
+    expect(select.justificatifNom).toBe(true);
+    expect(r.absences.map((d) => [d.id, d.aJustificatif])).toEqual([
+      ['D1', true],
+      ['D2', false],
+    ]);
+    expect(sansFichier(r.absences)).toBe(true);
+  });
+
+  it('aucune demande : listes vides, sans erreur', async () => {
+    const { s } = monter([]);
+    await expect(s.mesDemandes(CHEF)).resolves.toMatchObject({ absences: [] });
+    await expect(s.aValider(CHEF)).resolves.toEqual([]);
+    await expect(s.listeRh()).resolves.toMatchObject({ absences: [] });
+  });
+});

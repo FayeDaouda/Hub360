@@ -269,7 +269,7 @@ describe('FacturationService.creerEcheancier', () => {
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     expect(projet.updateMany).toHaveBeenCalledWith({
       where: { id: 'P1', societeId: 'S1' },
-      data: { nature: 'mandat_client' },
+      data: { updatedAt: expect.any(Date) },
     });
     const verrou = projet.updateMany.mock.invocationCallOrder[0];
     expect(verrou).toBeLessThan(facture.count.mock.invocationCallOrder[0]);

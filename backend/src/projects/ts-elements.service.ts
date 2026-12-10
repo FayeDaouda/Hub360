@@ -74,7 +74,7 @@ export class TsElementsService {
       });
       if (!task) return;
       await tx.tacheProjet.delete({ where: { id: taskId } });
-      if (task.heures) {
+      if (task.heures && !task.heures.isZero()) {
         await tx.projet.update({
           where: { id: projectId },
           data: { budgetHeures: { decrement: task.heures.toNumber() } },

@@ -270,3 +270,89 @@ describe('ContratsService · seuil de contresignature CEO (Réglages, TTC)', () 
     expect(r.preparation.offreAcceptee?.montantTtc).toBe(53_100_000);
   });
 });
+
+// Fiche du contrat d'un dossier (diagnostic du 10/12/2026) : jamais le
+// document sur mesure, le scan ni les pièces des annexes (data URI de
+// plusieurs Mo), servis à part par leurs routes.
+describe('ContratsService.get · le contrat sans ses fichiers', () => {
+  const CONTRAT = {
+    id: 'C1',
+    mode: 'sur_mesure',
+    statut: 'signe',
+    contenu: null,
+    montantOffreHt: dec(3_500_000),
+    signataireNom: 'Gérant Test',
+    signataireFonction: 'Gérant',
+    documentNom: 'contrat.pdf',
+    documentUrl: 'data:application/pdf;base64,DOC',
+    dateEnvoi: new Date('2026-10-01'),
+    signeLe: new Date('2026-10-03'),
+    modeSignature: 'papier',
+    signeParNom: null,
+    signatureTrace: null,
+    scanNom: 'scan.pdf',
+    scanUrl: 'data:application/pdf;base64,SCAN',
+    annexes: [
+      {
+        id: 'A1',
+        libelle: 'Planning',
+        automatique: null,
+        statut: 'jointe',
+        fichierNom: 'planning.pdf',
+        fichierUrl: 'data:application/pdf;base64,ANNEXE',
+      },
+    ],
+  };
+  const selectionContrat = (findFirst: jest.Mock) =>
+    findFirst.mock.calls[0][0].include.contrat as { select: Record<string, unknown> & { annexes: { select: object } } };
+
+  it('la sélection du contrat n’inclut ni documentUrl, ni scanUrl', async () => {
+    const { svc, prisma } = monter({ contrat: CONTRAT });
+    await svc.get('S1', 'D1');
+    const { select } = selectionContrat(prisma.dossierCrm.findFirst);
+    expect(select).not.toHaveProperty('documentUrl');
+    expect(select).not.toHaveProperty('scanUrl');
+    // Lecture par sélection explicite, pas l'objet complet.
+    expect(selectionContrat(prisma.dossierCrm.findFirst)).not.toHaveProperty('include');
+    // Ce que l'écran affiche reste lu.
+    expect(select).toMatchObject({ documentNom: true, scanNom: true, signatureTrace: true });
+  });
+
+  it('les annexes sont lues sans leur fichier (fichierUrl), dans l’ordre', async () => {
+    const { svc, prisma } = monter({ contrat: CONTRAT });
+    await svc.get('S1', 'D1');
+    const { annexes } = selectionContrat(prisma.dossierCrm.findFirst).select;
+    expect(annexes).toEqual({
+      orderBy: { ordre: 'asc' },
+      select: { id: true, libelle: true, automatique: true, statut: true, fichierNom: true },
+    });
+    expect(annexes.select).not.toHaveProperty('fichierUrl');
+  });
+
+  it('la fiche renvoyée garde les noms des fichiers et n’expose aucune URL', async () => {
+    const { svc } = monter({ contrat: CONTRAT });
+    const r = await svc.get('S1', 'D1');
+    expect(r.contrat).toMatchObject({
+      document: { nom: 'contrat.pdf' },
+      scan: { nom: 'scan.pdf' },
+      annexes: [{ id: 'A1', libelle: 'Planning', statut: 'jointe', fichierNom: 'planning.pdf' }],
+    });
+    expect(JSON.stringify(r)).not.toMatch(/data:application/);
+    expect(r.contrat).not.toHaveProperty('documentUrl');
+    expect(r.contrat).not.toHaveProperty('scanUrl');
+    expect(r.contrat!.annexes[0]).not.toHaveProperty('fichierUrl');
+  });
+
+  it('contrat pas encore préparé : null, la préparation reste décrite', async () => {
+    const { svc } = monter({ contrat: null });
+    const r = await svc.get('S1', 'D1');
+    expect(r.contrat).toBeNull();
+    expect(r.preparation.offreAcceptee).toMatchObject({ id: 'O1', montantHt: 3_500_000 });
+  });
+
+  it('dossier d’une autre société ou inexistant → 404', async () => {
+    const { svc, prisma } = monter();
+    prisma.dossierCrm.findFirst.mockResolvedValue(null);
+    await expect(svc.get('S1', 'DX')).rejects.toThrow('Dossier introuvable');
+  });
+});

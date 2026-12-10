@@ -96,13 +96,13 @@ export class FacturationService {
       throw new UnprocessableEntityException("L'échéancier par jalon ne concerne que les mandats client.");
     }
     const tauxTva = dto.tauxTva ?? TAUX_TVA_DEFAUT;
-    // Projet verrouillé en tête de transaction (mise à jour neutre) : deux
+    // Projet verrouillé en tête de transaction (seul updatedAt est écrit) : deux
     // envois simultanés passent l'un après l'autre, le second voit
     // l'échéancier du premier et est refusé (diagnostic du 10/12/2026). Pas de
     // contrainte unique (projet, jalon) : un avoir porte aussi le jalon de la
     // facture qu'il corrige.
     await this.prisma.$transaction(async (tx) => {
-      await tx.projet.updateMany({ where: { id: projetId, societeId }, data: { nature: projet.nature } });
+      await tx.projet.updateMany({ where: { id: projetId, societeId }, data: { updatedAt: new Date() } });
       const dejaUnEcheancier = await tx.facture.count({
         where: { projetId, jalon: { not: null } },
       });

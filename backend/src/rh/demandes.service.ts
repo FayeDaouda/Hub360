@@ -138,15 +138,27 @@ export class DemandesService {
         include: { justificatifs: { select: { id: true, nom: true } } },
       }),
     ]);
+    const avecFichier = await this.avecJustificatif(absences.map((d) => d.id));
     return {
       solde: await this.soldeDe({ ...dossier, absences }),
-      absences: absences.map(versAbsence),
+      absences: absences.map((d) => versAbsence(d, avecFichier.has(d.id))),
       remboursements,
     };
   }
 
   // Solde de congés d'un dossier (règles : regles-conges.ts, report plafonné
   // par les Réglages) — pour le salarié, et pour qui décide de sa demande.
+  // Demandes de la liste qui ont un justificatif : seuls les identifiants sont
+  // lus, jamais les fichiers (le nom peut être vide, il ne fait pas foi).
+  private async avecJustificatif(ids: string[]): Promise<Set<string>> {
+    if (ids.length === 0) return new Set();
+    const avec = await this.prisma.demandeAbsence.findMany({
+      where: { id: { in: ids }, justificatifCle: { not: null } },
+      select: { id: true },
+    });
+    return new Set(avec.map((d) => d.id));
+  }
+
   private async soldeDe(dossier: {
     societeId: string;
     dateEntree: string | null;
@@ -363,6 +375,7 @@ export class DemandesService {
       orderBy: toutes ? { createdAt: 'desc' } : { dateDebut: 'asc' },
     });
     const rhIds = a.role === ROLE_CEO ? await this.dossiersRh(demandes.map((d) => d.dossierId)) : new Set<string>();
+    const avecFichier = await this.avecJustificatif(demandes.map((d) => d.id));
     return (
       demandes
         // Jamais sa propre demande dans sa file (un N+1 qui serait aussi le demandeur).
@@ -370,7 +383,7 @@ export class DemandesService {
         // File « à décider » du CEO : un accord_n1 n'y figure que s'il attend sa validation finale.
         .filter((d) => toutes || d.statut !== 'accord_n1' || rhIds.has(d.dossierId))
         .map((d) => ({
-          ...versAbsence(d),
+          ...versAbsence(d, avecFichier.has(d.id)),
           salarie: { prenom: d.dossier.prenom, nom: d.dossier.nom, poste: d.dossier.poste },
           validationFinale: rhIds.has(d.dossierId) && d.statut === 'accord_n1',
         }))
@@ -564,9 +577,10 @@ export class DemandesService {
       }),
     ]);
     const rhIds = await this.dossiersRh(absences.map((d) => d.dossierId));
+    const avecFichier = await this.avecJustificatif(absences.map((d) => d.id));
     return {
       absences: absences.map((d) => ({
-        ...versAbsence(d),
+        ...versAbsence(d, avecFichier.has(d.id)),
         salarie: d.dossier,
         valideurFinal: rhIds.has(d.dossierId) ? 'ceo' : 'rh',
       })),
@@ -865,8 +879,11 @@ export class DemandesService {
 
 // Une demande telle que l'écran la reçoit : jamais le justificatif lui-même
 // (data URI, plusieurs Mo), servi à part par sa route ; seulement s'il existe.
-// Le nom et le fichier sont toujours écrits ensemble (dépôt de la demande).
-function versAbsence(d: Omit<DemandeAbsence, 'justificatifCle'> & { justificatifCle?: string | null }) {
+// Lue sans le fichier (listes), son existence est fournie à part.
+function versAbsence(
+  d: Omit<DemandeAbsence, 'justificatifCle'> & { justificatifCle?: string | null },
+  aJustificatif = !!d.justificatifCle,
+) {
   const { justificatifCle: _fichier, ...reste } = d;
-  return { ...reste, aJustificatif: !!d.justificatifNom };
+  return { ...reste, aJustificatif };
 }

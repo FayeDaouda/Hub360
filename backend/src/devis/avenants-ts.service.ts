@@ -198,7 +198,15 @@ export class AvenantsTsService {
     try {
       avenant = await this.ecrireAvenant(societeId, projetId, projet.clientId, ligne);
     } catch (e) {
-      await this.tsElements.cancel(projetId, tache.id);
+      // Un échec du retrait est journalisé sans masquer l'erreur de l'avenant.
+      await this.tsElements
+        .cancel(projetId, tache.id)
+        .catch((retrait: unknown) =>
+          this.log.error(
+            `Tâche TS ${tache.id} restée sans avenant (projet ${projetId}) : retrait impossible`,
+            retrait instanceof Error ? retrait.stack : String(retrait),
+          ),
+        );
       throw e;
     }
     await this.prisma.tacheProjet.update({ where: { id: tache.id }, data: { devisTsId: avenant.id } });

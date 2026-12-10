@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import { UnprocessableEntityException } from '@nestjs/common';
+import { Logger, UnprocessableEntityException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ReglagesService } from '../reglages/reglages.service';
@@ -210,6 +210,16 @@ describe('AvenantsTsService · avenant en échec', () => {
     expect(tsElements.cancel).toHaveBeenCalledWith('P1', 'T9');
     expect(majTache).not.toHaveBeenCalled();
     expect(notifications.envoyer).not.toHaveBeenCalled();
+  });
+
+  it('retrait de la tâche en échec lui aussi : c’est l’erreur de l’avenant qui remonte, le retrait est journalisé', async () => {
+    const { s, devis, tsElements } = svc();
+    devis.creer.mockRejectedValue(new Error('écriture du devis impossible'));
+    tsElements.cancel.mockRejectedValue(new Error('base indisponible'));
+    const journal = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    await expect(s.ajouterTs('S1', acteur, 'P1', mineure)).rejects.toThrow('écriture du devis impossible');
+    expect(journal).toHaveBeenCalledWith(expect.stringContaining('T9'), expect.any(String));
+    journal.mockRestore();
   });
 
   it('avenant en cours qui échoue aussi : même retrait', async () => {
