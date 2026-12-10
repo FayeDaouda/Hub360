@@ -9,6 +9,7 @@ import { CommissionsController } from './commissions.controller';
 import { CommissionsService } from './commissions.service';
 import { CrmService } from './crm.service';
 import { CrmController } from './crm.controller';
+import { ListesCrmService } from './listes-crm.service';
 import { OnboardingModule } from './onboarding.module';
 
 // DevisModule : l'offre d'un dossier est un devis, envoyé par la validation
@@ -17,7 +18,7 @@ import { OnboardingModule } from './onboarding.module';
 // (FacturationService.preparerDepuisOffre, étape H2), via OnboardingModule.
 @Module({
   imports: [DevisModule, ProjetsModule, NotificationsModule, FinancesModule, AuthModule, OnboardingModule],
-  providers: [CrmService, CommercialService, CommissionsService],
+  providers: [CrmService, CommercialService, CommissionsService, ListesCrmService],
   controllers: [CrmController, CommissionsController],
   // Déblocages de l'Administrateur HUB (Onboard d'une offre acceptée en attente).
   exports: [CrmService],

@@ -29,6 +29,7 @@ import {
 } from './fiche-figee';
 import { ApporteurDto, CreerDossierDto, ModifierFicheDto } from './dto';
 import { motifFicheIncomplete } from './fiche';
+import { ListesCrmService } from './listes-crm.service';
 import {
   ErreurFicheProgramme,
   normaliserFiche,
@@ -88,6 +89,7 @@ export class CrmService {
     private notifications: NotificationsService,
     private seuilCeo: SeuilCeoService,
     private onboarding: OnboardingService,
+    private listes: ListesCrmService,
   ) {}
 
   async findAll(societeId: string, acteur: Acteur, q?: string) {
@@ -131,6 +133,9 @@ export class CrmService {
       if (!localite) throw new NotFoundException('Localité introuvable');
 
       const proprietaireId = await this.resoudreProprietaire(tx, societeId, dto.proprietaireId);
+      // null à la création = pas encore renseigné (lead incomplet).
+      await this.listes.verifier(tx, societeId, 'standing', dto.standing ?? undefined);
+      await this.listes.verifier(tx, societeId, 'gamme', dto.gamme ?? undefined);
       const dossier = await tx.dossierCrm.create({
         data: {
           societeId,
@@ -422,6 +427,9 @@ export class CrmService {
       : [];
 
     const maj = await this.prisma.$transaction(async (tx) => {
+      // Dans la transaction : une valeur archivée au même instant ne passe pas.
+      await this.listes.verifier(tx, societeId, 'standing', dto.standing, dossier.standing);
+      await this.listes.verifier(tx, societeId, 'gamme', dto.gamme, dossier.gamme);
       const ecrit = await tx.dossierCrm.update({
         where: { id },
         data: {

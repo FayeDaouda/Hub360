@@ -41,6 +41,7 @@ import { dateExport, exporterCsv } from '@/lib/export-csv';
 import { DELAI_CFO_MS, DELAI_FICHE_MS, etatSelonDelai } from '@/lib/couleurs-etat';
 import { Pill } from '@/components/ui/pill';
 import { EmptyState, Skeleton } from '@/components/ui/feedback';
+import { ListesCrmProvider } from '@/lib/listes-crm';
 
 // Registre des projets (maquette du boss) : une couleur vive par tuile.
 
@@ -287,7 +288,7 @@ export default function CrmPage(props: Props) {
   }
 
   return (
-    <>
+    <ListesCrmProvider slug={params.slug}>
       {/* COO : sa page d'arrivée — ce qui attend une action, puis sa performance (revue COO). */}
       {session.role === ROLE_COO && <VueCommercialeCoo slug={params.slug} annee={annee} onOuvrir={setDetailId} />}
       <div className="crm-entete">
@@ -725,6 +726,6 @@ export default function CrmPage(props: Props) {
           onModifierFiche={(champs) => onModifierFiche(detailProjet, champs)}
         />
       )}
-    </>
+    </ListesCrmProvider>
   );
 }

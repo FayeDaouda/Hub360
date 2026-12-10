@@ -6,6 +6,10 @@ import { FacturationService } from '../projets/facturation/facturation.service';
 import { SeuilCeoService } from '../finances/seuil-ceo.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { CrmService } from './crm.service';
+import type { ListesCrmService } from './listes-crm.service';
+
+// Listes de la société : toute valeur acceptée (vérifiées dans listes-crm.service.spec.ts).
+const LISTES_OK = { verifier: jest.fn().mockResolvedValue(undefined) } as unknown as ListesCrmService;
 
 // modifierFiche avec la Fiche Programme : le programme (résumé) et les
 // planches se déduisent de la fiche, jamais saisis quand ils se calculent.
@@ -24,6 +28,7 @@ function svc(dossier: object = { statut: 'nouveau_projet', archiveLe: null, nbPl
     {} as NotificationsService,
     {} as SeuilCeoService,
     {} as OnboardingService,
+    LISTES_OK,
   );
   return { s, update };
 }

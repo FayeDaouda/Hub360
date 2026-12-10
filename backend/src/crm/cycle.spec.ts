@@ -9,6 +9,10 @@ import { OnboardingService } from './onboarding.service';
 import { ProjectOpeningService } from '../projects/project-opening.service';
 import { ReglagesService } from '../reglages/reglages.service';
 import { REGLES_ACTIONS } from './cycle';
+import type { ListesCrmService } from './listes-crm.service';
+
+// Listes de la société : toute valeur acceptée (vérifiées dans listes-crm.service.spec.ts).
+const LISTES_OK = { verifier: jest.fn().mockResolvedValue(undefined) } as unknown as ListesCrmService;
 
 // Cycle commercial (étape E) — CrmService.agir, contre un Prisma simulé.
 // On verrouille : qui peut faire quoi, depuis quel statut, le texte
@@ -127,6 +131,7 @@ function monter(
         { prepare: jest.fn().mockResolvedValue(null) } as unknown as ProjectOpeningService,
         { regle: jest.fn().mockResolvedValue('onboard') } as unknown as ReglagesService,
       ),
+      LISTES_OK,
     ),
   };
 }

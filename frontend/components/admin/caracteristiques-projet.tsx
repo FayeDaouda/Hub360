@@ -5,15 +5,12 @@ import { Lock, Plus, X } from 'lucide-react';
 import {
   CATEGORIES,
   GAMME_AIDE,
-  GAMMES,
   STANDING_AIDE,
-  STANDINGS,
   type Categorie,
-  type Gamme,
   type ModifierFichePayload,
   type Projet,
-  type Standing,
 } from '@/lib/types';
+import { libelleListe, useListesCrm, valeursProposees } from '@/lib/listes-crm';
 import {
   ANNEXES,
   COMMODITES,
@@ -64,6 +61,7 @@ const MESSAGE_PRIX_FIGE =
 // composition par niveau pour les autres formes), et le serveur en déduit le résumé (colonne Programme) et, quand
 // ils se calculent, les planches. Un champ attendu est cerné d'ambre.
 export function CaracteristiquesProjet({ projet, onModifier, prixFige = false }: Props) {
+  const listes = useListesCrm();
   const [fiche, setFiche] = useState<FicheProgramme>(() => ({ ...FICHE_VIDE, ...(projet.ficheProgramme ?? {}) }));
   const [autreSurface, setAutreSurface] = useState(
     () => projet.surfaceTerrain > 0 && !SURFACES.includes(projet.surfaceTerrain),
@@ -239,12 +237,12 @@ export function CaracteristiquesProjet({ projet, onModifier, prixFige = false }:
               id="fiche-standing"
               className={classe(!projet.standing)}
               value={projet.standing ?? ''}
-              onChange={(e) => enregistrer({ standing: e.target.value as Standing })}
+              onChange={(e) => enregistrer({ standing: e.target.value })}
             >
               {!projet.standing && choisir}
-              {Object.entries(STANDINGS).map(([v, l]) => (
-                <option key={v} value={v}>
-                  {l}
+              {valeursProposees(listes, 'standing', projet.standing).map((v) => (
+                <option key={v.cle} value={v.cle}>
+                  {v.libelle}
                 </option>
               ))}
             </select>
@@ -258,12 +256,12 @@ export function CaracteristiquesProjet({ projet, onModifier, prixFige = false }:
               id="fiche-gamme"
               className={classe(!projet.gamme)}
               value={projet.gamme ?? ''}
-              onChange={(e) => enregistrer({ gamme: e.target.value as Gamme })}
+              onChange={(e) => enregistrer({ gamme: e.target.value })}
             >
               {!projet.gamme && choisir}
-              {Object.entries(GAMMES).map(([v, l]) => (
-                <option key={v} value={v}>
-                  {l}
+              {valeursProposees(listes, 'gamme', projet.gamme).map((v) => (
+                <option key={v.cle} value={v.cle}>
+                  {v.libelle}
                 </option>
               ))}
             </select>
@@ -512,7 +510,7 @@ export function CaracteristiquesProjet({ projet, onModifier, prixFige = false }:
                     disabled
                     title="Liste type de chaque standing à fournir par la direction : rien n’est pré-coché d’ici là."
                   >
-                    {STANDINGS[projet.standing]} standing : sélection type
+                    {libelleListe(listes, 'standing', projet.standing)} standing : sélection type
                   </button>
                 )}
                 <button

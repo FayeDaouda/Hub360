@@ -8,6 +8,10 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { CrmService } from './crm.service';
 import { normaliserFiche } from './fiche-programme';
 import { PREFIXE_TRACE } from './fiche-figee';
+import type { ListesCrmService } from './listes-crm.service';
+
+// Listes de la société : toute valeur acceptée (vérifiées dans listes-crm.service.spec.ts).
+const LISTES_OK = { verifier: jest.fn().mockResolvedValue(undefined) } as unknown as ListesCrmService;
 
 // modifierFiche après la soumission au CFO (09/11/2026) : réservé à
 // l'Écriture de « Modifier une fiche figée » (crm.fiche_figee), sans les
@@ -104,6 +108,7 @@ function svc(opts: { dossier?: Dossier; derniere?: Derniere; brouillons?: number
     { notifierDossierCrm } as unknown as NotificationsService,
     {} as SeuilCeoService,
     {} as OnboardingService,
+    LISTES_OK,
   );
   return { s, tx, $transaction, notifierDossierCrm };
 }

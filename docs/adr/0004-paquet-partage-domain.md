@@ -164,11 +164,14 @@ CrmStatus`).
 ### Hors profil (lots suivants)
 
 Encore propres à Grey Concrete et figés : les statuts et les listes du
-dossier (énumérations Prisma), les colonnes du dossier (surface du terrain,
-planches, standing, gamme), la Fiche Programme, les familles du catalogue lues
+dossier qui déclenchent un comportement (catégorie, nature, type de client :
+énumérations Prisma), les colonnes du dossier (surface du terrain, planches),
+la Fiche Programme, les familles du catalogue lues
 par l'offre et la facturation (CO, PC, IM, SU, EX, TS), les parts F1/F2/F3,
 les CGV et les annexes de contrat. Ils passeront dans le profil, ou en base
-par société, quand une deuxième société aura un CRM.
+par société, quand une deuxième société aura un CRM. Standing et gamme sont
+réglables par société depuis le lot 1 du 10/12/2026 (table `ValeurListeCrm`,
+`backend/src/crm/listes-crm.service.ts`).
 
 ### Conséquences
 
